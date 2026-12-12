@@ -832,10 +832,12 @@ namespace AVMap
                                 try
                                 {
                                     DBObject oldDef = tr.GetObject(oldDefId, OpenMode.ForWrite);
+                                    if (oldDef is RasterImageDef rDef) { try { rDef.Unload(true); } catch { } }
                                     oldDef.Erase(true);
                                 }
                                 catch { }
                             }
+                            try { imgDict.Remove("AVMap_SVV_DEF"); } catch { }
                         }
                     }
                     finally

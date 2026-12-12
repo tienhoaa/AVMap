@@ -84,30 +84,25 @@
                             </ComboBox>
                         </Grid>
 
-                        <!-- Lựa chọn chất lượng ảnh -->
-                        <TextBlock Text="Độ phân giải &amp; Mức chi tiết ảnh:" Foreground="#475569" FontWeight="Normal" Margin="0,0,0,6"/>
-                        <UniformGrid Columns="3" Margin="0,2,0,0">
-                            <RadioButton x:Name="rbQualityUltra" GroupName="Quality" IsChecked="True" Margin="0,0,6,0">
-                                <StackPanel Margin="2,0,0,0">
-                                    <TextBlock Text="🌟 Cực nét (Ultra HD)" FontWeight="Bold" Foreground="#0F172A"/>
-                                    <TextBlock Text="Phù hợp in ấn A0/A1 trên Layout" FontSize="11" Foreground="#64748B"/>
-                                </StackPanel>
-                            </RadioButton>
+                        <!-- Độ phân giải đích (Preset) -->
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="130"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Độ phân giải đích:" VerticalAlignment="Center" Foreground="#475569" FontWeight="Normal"/>
+                            <ComboBox Grid.Column="1" x:Name="cmbResolutionPreset" Height="30" VerticalContentAlignment="Center">
+                                <ComboBoxItem Content="🎬 Auto HD (1920 px) — Nhẹ, tải nhanh cho vùng rộng" Tag="1920"/>
+                                <ComboBoxItem Content="🖥️ Auto 2K (2560 px) — Tiêu chuẩn sắc nét, cân bằng file" Tag="2560"/>
+                                <ComboBoxItem Content="🌟 Auto 4K (3840 px - Khuyên dùng) — Siêu nét in ấn A0/A1" IsSelected="True" Tag="3840"/>
+                                <ComboBoxItem Content="🔬 Auto 6K (6144 px) — Độ chi tiết cực cao (tuyến dài)" Tag="6144"/>
+                                <ComboBoxItem Content="💎 Auto 8K (7680 px) — Độ nét tối đa (khuyên dùng vùng vừa)" Tag="7680"/>
+                            </ComboBox>
+                        </Grid>
 
-                            <RadioButton x:Name="rbQualityMedium" GroupName="Quality" Margin="0,0,6,0">
-                                <StackPanel Margin="2,0,0,0">
-                                    <TextBlock Text="⚡ Tiêu chuẩn (Full HD)" FontWeight="Bold" Foreground="#0F172A"/>
-                                    <TextBlock Text="Cân bằng nét &amp; nhẹ file" FontSize="11" Foreground="#64748B"/>
-                                </StackPanel>
-                            </RadioButton>
-
-                            <RadioButton x:Name="rbQualityFast" GroupName="Quality">
-                                <StackPanel Margin="2,0,0,0">
-                                    <TextBlock Text="🚀 Nhanh (Thấp)" FontWeight="Bold" Foreground="#0F172A"/>
-                                    <TextBlock Text="Tải siêu tốc cho vùng rộng lớn" FontSize="11" Foreground="#64748B"/>
-                                </StackPanel>
-                            </RadioButton>
-                        </UniformGrid>
+                        <Border Background="#F0F9FF" BorderBrush="#BAE6FD" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,2,0,0">
+                            <TextBlock x:Name="txtEstimatedOutput" Text="Dự kiến xuất: Chưa chọn vùng | Nắn phẳng 4 góc VN-2000 (Lanczos)" FontSize="11.5" Foreground="#0369A1" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        </Border>
                     </StackPanel>
                 </GroupBox>
 

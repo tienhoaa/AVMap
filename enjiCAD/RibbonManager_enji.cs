@@ -404,7 +404,7 @@ namespace AVMap.Enji
                     Orientation = Orientation.Vertical,
                     LargeImage = IconHelper.LoadIcon("SpmClose.png"),
                     Image = IconHelper.LoadIcon("SpmClose16.png"),
-                    ToolTip = "Quét dọn sạch sẽ toàn bộ file ảnh nền tạm và bộ nhớ đệm (Cache = 0 MB)"
+                    ToolTip = "Quét dọn sạch sẽ toàn bộ file ảnh nền tạm, giải phóng bộ đệm (Cache = 0 MB) và gỡ bỏ 100% tham chiếu XREF rác trong bản vẽ (Lệnh: AVCLEAN hoặc AVCLEANXR)"
                 };
 
                 var btnUpdate = new RibbonButton

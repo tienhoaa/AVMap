@@ -13,6 +13,7 @@ namespace AVMap.Enji
 {
     public class Commands : IExtensionApplication
     {
+        private static bool _wasMapRunningBeforeSave = false;
         static Commands()
         {
             try
@@ -72,15 +73,32 @@ namespace AVMap.Enji
                 var ed = CadApp.DocumentManager.MdiActiveDocument?.Editor;
                 ed?.WriteMessage("\n=======================================================");
                 ed?.WriteMessage("\n  AVMap - Bản Đồ Nền & GIS cho enjiCAD 2026!");
-                ed?.WriteMessage("\n  Thanh Ribbon AVMap đã được tích hợp lên thanh công cụ.");
-                ed?.WriteMessage("\n  Gõ lệnh AVHELP hoặc AVHD để mở Bảng Hướng Dẫn Sử Dụng.");
+                ed?.WriteMessage("\n  Thanh Ribbon & Menu Bar AVMap đã được tích hợp lên thanh công cụ.");
+                ed?.WriteMessage("\n  Gõ AVMENU để bật Classic Menu Bar | AVHELP để mở Hướng Dẫn.");
                 ed?.WriteMessage("\n=======================================================\n");
 
                 // Lắng nghe sự kiện tắt file bản vẽ trong enjiCAD: Tự động dọn sạch file ảnh nền tạm & cache
                 CadApp.DocumentManager.DocumentDestroyed -= DocumentManager_DocumentDestroyed;
                 CadApp.DocumentManager.DocumentDestroyed += DocumentManager_DocumentDestroyed;
 
+                // Hộ vệ lưu file: Chống lưu ảnh nền tạm vào DWG, triệt tiêu 100% rác XREF
+                CadApp.DocumentManager.DocumentLockModeChanged -= DocumentManager_DocumentLockModeChanged;
+                CadApp.DocumentManager.DocumentLockModeChanged += DocumentManager_DocumentLockModeChanged;
+
+                CadApp.Idle -= Application_Idle_SaveRestore;
+                CadApp.Idle += Application_Idle_SaveRestore;
+
+                CadApp.DocumentManager.DocumentActivated -= DocumentManager_DocumentActivated;
+                CadApp.DocumentManager.DocumentActivated += DocumentManager_DocumentActivated;
+
+                var curDoc = CadApp.DocumentManager.MdiActiveDocument;
+                if (curDoc != null)
+                {
+                    RealtimeMapEngine.PurgeLegacyXrefJunkSilent(curDoc);
+                }
+
                 RibbonManager_enji.InitializeRibbon();
+                MenuBarManager_enji.InitializeMenuBar();
 
                 if (HelpWindow.ShouldShowOnStartup())
                 {
@@ -112,8 +130,60 @@ namespace AVMap.Enji
         public void Terminate()
         {
             try { CadApp.DocumentManager.DocumentDestroyed -= DocumentManager_DocumentDestroyed; } catch { }
+            try { CadApp.DocumentManager.DocumentLockModeChanged -= DocumentManager_DocumentLockModeChanged; } catch { }
+            try { CadApp.Idle -= Application_Idle_SaveRestore; } catch { }
+            try { CadApp.DocumentManager.DocumentActivated -= DocumentManager_DocumentActivated; } catch { }
+            MenuBarManager_enji.RemoveMenuBar();
             RealtimeMapEngine.Stop();
             CleanAllTempCaches();
+        }
+
+        private static void DocumentManager_DocumentLockModeChanged(object sender, DocumentLockModeChangedEventArgs e)
+        {
+            try
+            {
+                string cmd = e.GlobalCommandName?.ToUpperInvariant();
+                if (cmd == "QSAVE" || cmd == "SAVE" || cmd == "SAVEAS" || cmd == "WBLOCK")
+                {
+                    Document doc = CadApp.DocumentManager.MdiActiveDocument;
+                    if (doc != null && RealtimeMapEngine.IsRunning)
+                    {
+                        _wasMapRunningBeforeSave = true;
+                        RealtimeMapEngine.PurgeForSave(doc);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void Application_Idle_SaveRestore(object sender, EventArgs e)
+        {
+            if (_wasMapRunningBeforeSave)
+            {
+                _wasMapRunningBeforeSave = false;
+                try
+                {
+                    Document doc = CadApp.DocumentManager.MdiActiveDocument;
+                    if (doc != null && !doc.IsDisposed && RealtimeMapEngine.IsRunning)
+                    {
+                        RealtimeMapEngine.UpdateMapNow(doc);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static void DocumentManager_DocumentActivated(object sender, DocumentCollectionEventArgs e)
+        {
+            try
+            {
+                Document doc = e.Document;
+                if (doc != null && !doc.IsDisposed)
+                {
+                    RealtimeMapEngine.PurgeLegacyXrefJunkSilent(doc);
+                }
+            }
+            catch { }
         }
 
         private static void DocumentManager_DocumentDestroyed(object sender, DocumentDestroyedEventArgs e)
@@ -125,6 +195,7 @@ namespace AVMap.Enji
         {
             try
             {
+                // Khi tắt file bản vẽ hoặc thoát CAD: Tự động dọn sạch toàn bộ ảnh nền ghép và cache tạm
                 GoogleTileClient.ClearAllTileCache();
                 CloudPhotoDownloader.ClearCache();
                 SurveyPhotoService.ClearSurveyCache();
@@ -142,7 +213,33 @@ namespace AVMap.Enji
             {
                 CleanAllTempCaches();
                 StreetViewService.RemoveMarker(doc);
-                ed?.WriteMessage("\n[AVMap enjiCAD] ĐÃ QUÉT DỌN SẠCH SẼ TOÀN BỘ FILE TẠM TRONG BỘ NHỚ ĐỆM (CACHE = 0 MB)!\n");
+                int purged = 0;
+                if (doc != null)
+                {
+                    purged = RealtimeMapEngine.PurgeBackground(doc);
+                }
+                ed?.WriteMessage($"\n[AVMap enjiCAD] ĐÃ QUÉT DỌN SẠCH SẼ TOÀN BỘ FILE TẠM (CACHE = 0 MB) & ĐÃ GỠ BỎ {purged} THAM CHIẾU XREF BẢN ĐỒ NỀN!\n");
+            }
+            catch (System.Exception ex)
+            {
+                ed?.WriteMessage($"\n[AVMap Lỗi]: {ex.Message}");
+            }
+        }
+
+        [CommandMethod("AVCLEANXR")]
+        [CommandMethod("AVPURGEXR")]
+        public void CleanXrefCommand()
+        {
+            Document doc = CadApp.DocumentManager.MdiActiveDocument;
+            var ed = doc?.Editor;
+            try
+            {
+                int purged = 0;
+                if (doc != null)
+                {
+                    purged = RealtimeMapEngine.PurgeBackground(doc);
+                }
+                ed?.WriteMessage($"\n[AVMap enjiCAD] ĐÃ QUÉT DỌN SẠCH {purged} THAM CHIẾU XREF BẢN ĐỒ NỀN RÁC (AVMap_BG_*) RA KHỎI BẢN VẼ!\n");
             }
             catch (System.Exception ex)
             {
@@ -159,15 +256,42 @@ namespace AVMap.Enji
             StreetViewService.RemoveMarker(doc);
         }
 
+        [CommandMethod("AVFILEDIA")]
+        [CommandMethod("AVFIX")]
+        public void FixFilediaCommand()
+        {
+            Document doc = CadApp.DocumentManager.MdiActiveDocument;
+            try
+            {
+                CadApp.SetSystemVariable("FILEDIA", 1);
+                CadApp.SetSystemVariable("CMDDIA", 1);
+                CadApp.SetSystemVariable("ATTDIA", 1);
+                doc?.Editor?.WriteMessage("\n[AVMap enjiCAD] ĐÃ KHÔI PHỤC FILEDIA = 1 & CMDDIA = 1! Hộp thoại mở/lưu file đã hoạt động trở lại bình thường.\n");
+            }
+            catch (System.Exception ex)
+            {
+                doc?.Editor?.WriteMessage($"\n[AVMap Lỗi]: {ex.Message}");
+            }
+        }
+
         [CommandMethod("AVRIBBON")]
         public void ShowRibbonCommand()
         {
             RibbonManager_enji.CreateRibbon();
         }
 
+        [CommandMethod("AVMENU")]
+        [CommandMethod("AVMENUBAR")]
+        public void ShowMenuBarCommand()
+        {
+            MenuBarManager_enji.ShowMenuBar(true);
+        }
+
         [CommandMethod("AVMAP")]
         public void AvMapMenuCommand()
         {
+            RibbonManager_enji.CreateRibbon();
+            MenuBarManager_enji.ShowMenuBar(false);
             Document doc = CadApp.DocumentManager.MdiActiveDocument;
             var crs = CrsManager.GetActiveCrs(doc);
             string crsInfo = crs != null ? $"{crs.Name} (KTT {crs.CentralMeridian}°)" : "Chưa thiết lập";
@@ -235,7 +359,7 @@ namespace AVMap.Enji
             Document doc = CadApp.DocumentManager.MdiActiveDocument;
             try
             {
-                CaptureService.CaptureWindowArea(doc);
+                CaptureService.OpenCaptureBoxDialog(doc);
             }
             catch (System.Exception ex)
             {
@@ -293,6 +417,57 @@ namespace AVMap.Enji
         {
             Document doc = CadApp.DocumentManager.MdiActiveDocument;
             StreetViewService.ExecuteStreetView(doc);
+        }
+
+        [CommandMethod("AVSV")]
+        [CommandMethod("AVSVLINES")]
+        [CommandMethod("AVSTREETVIEWLINES")]
+        public void ToggleStreetViewLinesCommand()
+        {
+            Document doc = CadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            ProvinceCrs crs = CrsManager.EnsureCrsSelected(doc);
+            if (crs == null) return;
+
+            string curType = GoogleTileClient.ActiveMapType ?? "y";
+            if (curType.Contains(",svv"))
+            {
+                string cleanType = curType.Replace(",svv", "");
+                GoogleTileClient.ActiveMapType = string.IsNullOrEmpty(cleanType) ? "y" : cleanType;
+                StreetViewService.RemoveCoverageOverlay(doc);
+                if (RealtimeMapEngine.IsRunning)
+                {
+                    RealtimeMapEngine.UpdateMapNow(doc, GoogleTileClient.ActiveMapType);
+                }
+                doc.Editor?.WriteMessage("\n[AVMap enjiCAD] Đã ẩn mạng lưới đường Google Street View.\n");
+            }
+            else
+            {
+                string baseType = (curType == "s" || curType == "esri" || curType == "bing") ? "s"
+                                : (curType == "m" || curType == "osm" || curType == "opentopo") ? "m"
+                                : "y";
+                string svType = baseType + ",svv";
+                GoogleTileClient.ActiveMapType = svType;
+                RealtimeMapEngine.UpdateMapNow(doc, svType);
+                doc.Editor?.WriteMessage("\n[AVMap enjiCAD] Đã hiển thị mạng lưới đường Google Street View trên nền bản đồ.\n");
+            }
+        }
+
+        [CommandMethod("AVSVOFF")]
+        public void HideStreetViewLinesCommand()
+        {
+            Document doc = CadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            if (GoogleTileClient.ActiveMapType != null && GoogleTileClient.ActiveMapType.Contains(",svv"))
+            {
+                GoogleTileClient.ActiveMapType = GoogleTileClient.ActiveMapType.Replace(",svv", "");
+            }
+            StreetViewService.RemoveCoverageOverlay(doc);
+            if (RealtimeMapEngine.IsRunning)
+            {
+                RealtimeMapEngine.UpdateMapNow(doc, GoogleTileClient.ActiveMapType);
+            }
+            doc.Editor?.WriteMessage("\n[AVMap enjiCAD] Đã ẩn mạng lưới đường Google Street View.\n");
         }
 
         [CommandMethod("AVKMZ")]

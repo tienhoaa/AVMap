@@ -10,8 +10,40 @@ using CadApp = Gssoft.Gscad.ApplicationServices.Application;
 
 namespace AVMap.Enji
 {
+    public class CaptureResult
+    {
+        public string ImagePath { get; set; }
+        public string WorldFilePath { get; set; }
+        public double OriginX { get; set; }
+        public double OriginY { get; set; }
+        public double WidthMeters { get; set; }
+        public double HeightMeters { get; set; }
+        public double PhysicalWidthMeters { get; set; }
+        public double PhysicalHeightMeters { get; set; }
+        public int PixelWidth { get; set; }
+        public int PixelHeight { get; set; }
+        public int ZoomLevel { get; set; }
+    }
+
     public static class CaptureService
     {
+        /// <summary>
+        /// Mở hộp thoại UI hiện đại Quét Vùng Bình Đồ Vệ Tinh cho enjiCAD
+        /// </summary>
+        public static void OpenCaptureBoxDialog(Document doc)
+        {
+            if (doc == null) return;
+            ProvinceCrs crs = CrsManager.EnsureCrsSelected(doc);
+            if (crs == null)
+            {
+                doc.Editor.WriteMessage("\n[AVMap enjiCAD] Bắt buộc phải chọn Hệ tọa độ VN-2000 trước khi quét bình đồ vị trí.");
+                return;
+            }
+
+            var win = new CaptureBoxWindow_enji(doc, crs);
+            CadApp.ShowModalWindow(win);
+        }
+
         public static void CaptureCurrentView(Document doc)
         {
             if (doc == null) return;
@@ -99,13 +131,8 @@ namespace AVMap.Enji
         {
             Editor ed = doc.Editor;
             double unitScale = (Math.Abs(minX) > 10000000 || Math.Abs(minY) > 10000000) ? 0.001 : 1.0;
-            double minX_m = minX * unitScale;
-            double maxX_m = maxX * unitScale;
-            double minY_m = minY * unitScale;
-            double maxY_m = maxY * unitScale;
-
-            double widthMeters = maxX_m - minX_m;
-            double heightMeters = maxY_m - minY_m;
+            double widthMeters = Math.Abs(maxX - minX) * unitScale;
+            double heightMeters = Math.Abs(maxY - minY) * unitScale;
 
             if (widthMeters <= 5 || heightMeters <= 5)
             {
@@ -113,69 +140,8 @@ namespace AVMap.Enji
                 return;
             }
 
-            ed.WriteMessage($"\n[AVMap enjiCAD] Đang khởi tạo bình đồ: Rộng {widthMeters:F0}m x Cao {heightMeters:F0}m...");
+            ed.WriteMessage($"\n[AVMap enjiCAD] Đang khởi tạo bình đồ 4K: Rộng {widthMeters:F0}m x Cao {heightMeters:F0}m...");
 
-            // Tính mức zoom tối ưu dựa trên chiều lớn nhất (tránh ảnh quá tải nếu chọn tuyến đường dài)
-            double maxDimMeters = Math.Max(widthMeters, heightMeters);
-            int zoom = CalculateOptimalZoom(maxDimMeters);
-            if (GoogleTileClient.ActiveMapType == "opentopo" && zoom > 17) zoom = 17;
-
-            var ptSW = VN2000Transform.VN2000ToWGS84(minX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
-            var ptNE = VN2000Transform.VN2000ToWGS84(maxX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
-
-            var (tileMinX, tileMaxY) = VN2000Transform.LatLonToTile(ptSW.Latitude, ptSW.Longitude, zoom);
-            var (tileMaxX, tileMinY) = VN2000Transform.LatLonToTile(ptNE.Latitude, ptNE.Longitude, zoom);
-
-            int minTX = Math.Min(tileMinX, tileMaxX);
-            int maxTX = Math.Max(tileMinX, tileMaxX);
-            int minTY = Math.Min(tileMinY, tileMaxY);
-            int maxTY = Math.Max(tileMinY, tileMaxY);
-
-            // Đảm bảo không vượt quá 20 mảnh mỗi chiều và tổng không quá 49 mảnh để GoogleTileClient ghép ảnh an toàn
-            while (((maxTX - minTX + 1) * (maxTY - minTY + 1) > 49 || (maxTX - minTX + 1) > 20 || (maxTY - minTY + 1) > 20) && zoom > 4)
-            {
-                zoom--;
-                var t1 = VN2000Transform.LatLonToTile(ptSW.Latitude, ptSW.Longitude, zoom);
-                var t2 = VN2000Transform.LatLonToTile(ptNE.Latitude, ptNE.Longitude, zoom);
-                minTX = Math.Min(t1.tileX, t2.tileX);
-                maxTX = Math.Max(t1.tileX, t2.tileX);
-                minTY = Math.Min(t1.tileY, t2.tileY);
-                maxTY = Math.Max(t1.tileY, t2.tileY);
-            }
-
-            int totalTiles = (maxTX - minTX + 1) * (maxTY - minTY + 1);
-            ed.WriteMessage($"\n[AVMap enjiCAD] Đang tải {totalTiles} mảnh ảnh vệ tinh (Độ nét Zoom {zoom})...");
-
-            var nwGeo = VN2000Transform.TileToLatLon(minTX, minTY, zoom);
-            var seGeo = VN2000Transform.TileToLatLon(maxTX + 1, maxTY + 1, zoom);
-
-            var nwCad = VN2000Transform.WGS84ToVN2000(nwGeo.Latitude, nwGeo.Longitude, crs.CentralMeridian, crs.ScaleFactor);
-            var seCad = VN2000Transform.WGS84ToVN2000(seGeo.Latitude, seGeo.Longitude, crs.CentralMeridian, crs.ScaleFactor);
-
-            string mapType = GoogleTileClient.ActiveMapType;
-            if (string.IsNullOrEmpty(mapType) || mapType.Contains("svv"))
-            {
-                mapType = "y"; // Mặc định ảnh vệ tinh Hybrid có nhãn địa danh/đường bộ
-            }
-
-            string imageFile = null;
-            try
-            {
-                imageFile = Task.Run(() => GoogleTileClient.StitchTilesToFileAsync(minTX, maxTX, minTY, maxTY, zoom, mapType)).GetAwaiter().GetResult();
-            }
-            catch (Exception ex)
-            {
-                ed.WriteMessage($"\n[AVMap enjiCAD] Lỗi khi tải ảnh: {ex.Message}");
-                return;
-            }
-
-            if (string.IsNullOrEmpty(imageFile) || !File.Exists(imageFile))
-            {
-                ed.WriteMessage("\n[AVMap enjiCAD] Không thể tải dữ liệu ảnh từ Google. Vui lòng kiểm tra lại kết nối mạng.");
-                return;
-            }
-
-            // Lưu file ảnh vào thư mục an toàn
             string dwgDir = null;
             try
             {
@@ -205,60 +171,224 @@ namespace AVMap.Enji
                 if (!Directory.Exists(dwgDir)) Directory.CreateDirectory(dwgDir);
             }
 
-            string ext = Path.GetExtension(imageFile);
-            if (string.IsNullOrEmpty(ext)) ext = ".png";
-            string finalImgPath = Path.Combine(dwgDir, $"{filePrefix}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}");
-            File.Copy(imageFile, finalImgPath, true);
+            string mapType = GoogleTileClient.ActiveMapType;
+            if (string.IsNullOrEmpty(mapType) || mapType.Contains("svv"))
+            {
+                mapType = "y";
+            }
 
-            double originX_m = Math.Min(nwCad.X, seCad.X);
-            double originY_m = Math.Min(nwCad.Y, seCad.Y);
-            double widthM = Math.Abs(seCad.X - nwCad.X);
-            double heightM = Math.Abs(nwCad.Y - seCad.Y);
+            CaptureResult result = null;
+            try
+            {
+                result = ProcessCaptureArea(minX, maxX, minY, maxY, crs, mapType, 3840, dwgDir, true, filePrefix);
+            }
+            catch (Exception ex)
+            {
+                ed.WriteMessage($"\n[AVMap enjiCAD] Lỗi khi tải hoặc nắn ảnh: {ex.Message}");
+                return;
+            }
 
-            // Xuất World File Georeference (.pgw / .jgw) chuẩn GIS
-            CreateWorldFile(finalImgPath, originX_m, originY_m + heightM, widthM, heightM);
+            if (result == null || string.IsNullOrEmpty(result.ImagePath) || !File.Exists(result.ImagePath))
+            {
+                ed.WriteMessage("\n[AVMap enjiCAD] Không thể tải dữ liệu ảnh vệ tinh. Vui lòng kiểm tra lại kết nối mạng.");
+                return;
+            }
 
-            // Tọa độ CAD thực tế (theo đơn vị bản vẽ mm hoặc m)
-            double finalOriginX = originX_m / unitScale;
-            double finalOriginY = originY_m / unitScale;
-            double cadWidth = widthM / unitScale;
-            double cadHeight = heightM / unitScale;
+            InsertPermanentRasterImage(doc, result.ImagePath, result.OriginX, result.OriginY, result.WidthMeters, result.HeightMeters);
 
-            InsertPermanentRasterImage(doc, finalImgPath, finalOriginX, finalOriginY, cadWidth, cadHeight);
+            ed.WriteMessage($"\n[AVMap enjiCAD] ✔ HOÀN TẤT BÌNH ĐỒ VỊ TRÍ ({result.PixelWidth}x{result.PixelHeight} px, Zoom {result.ZoomLevel}, Lanczos 4 góc)!");
+            ed.WriteMessage($"\n• Tọa độ gốc Tây Nam: X={result.OriginX:F2}, Y={result.OriginY:F2}");
+            ed.WriteMessage($"\n• Kích thước: Rộng {result.PhysicalWidthMeters:F1}m x Cao {result.PhysicalHeightMeters:F1}m");
+            ed.WriteMessage($"\n• File ảnh đã lưu tại: {result.ImagePath}");
+            if (!string.IsNullOrEmpty(result.WorldFilePath))
+            {
+                ed.WriteMessage($"\n• World file: {result.WorldFilePath}");
+            }
+            ed.WriteMessage("\n• Ảnh đã được chèn vào ModelSpace (Layer: AVMAP_BINH_DO, Raster Quality: High).\n");
+        }
 
-            ed.WriteMessage($"\n[AVMap enjiCAD] ✔ HOÀN TẤT BÌNH ĐỒ VỊ TRÍ!");
-            ed.WriteMessage($"\n• Tọa độ gốc Tây Nam: X={finalOriginX:F2}, Y={finalOriginY:F2}");
-            ed.WriteMessage($"\n• Kích thước: Rộng {widthM:F1}m x Cao {heightM:F1}m");
-            ed.WriteMessage($"\n• File ảnh đã lưu tại: {finalImgPath}");
-            ed.WriteMessage($"\n• Ảnh đã được chèn vào ModelSpace (Layer: AVMAP_BINH_DO).\n");
+        public static (int pixelWidth, int pixelHeight, int zoom, int tileCount) EstimateCaptureOutput(
+            double minX, double maxX, double minY, double maxY,
+            ProvinceCrs crs, string mapType, int targetPixels)
+        {
+            double unitScale = (Math.Abs(minX) > 10000000 || Math.Abs(minY) > 10000000) ? 0.001 : 1.0;
+            double minX_m = Math.Min(minX, maxX) * unitScale;
+            double maxX_m = Math.Max(minX, maxX) * unitScale;
+            double minY_m = Math.Min(minY, maxY) * unitScale;
+            double maxY_m = Math.Max(minY, maxY) * unitScale;
+
+            double widthMeters = Math.Max(1.0, maxX_m - minX_m);
+            double heightMeters = Math.Max(1.0, maxY_m - minY_m);
+
+            int safeTargetPixels = Math.Max(512, Math.Min(10240, targetPixels));
+            int outWidth, outHeight;
+            if (widthMeters >= heightMeters)
+            {
+                outWidth = safeTargetPixels;
+                outHeight = Math.Max(64, (int)Math.Round(safeTargetPixels * (heightMeters / widthMeters)));
+            }
+            else
+            {
+                outHeight = safeTargetPixels;
+                outWidth = Math.Max(64, (int)Math.Round(safeTargetPixels * (widthMeters / heightMeters)));
+            }
+
+            if (crs == null) return (outWidth, outHeight, 18, 0);
+
+            var ptSW = VN2000Transform.VN2000ToWGS84(minX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptSE = VN2000Transform.VN2000ToWGS84(maxX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptNE = VN2000Transform.VN2000ToWGS84(maxX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptNW = VN2000Transform.VN2000ToWGS84(minX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
+            double centerLat = (ptSW.Latitude + ptSE.Latitude + ptNE.Latitude + ptNW.Latitude) / 4.0;
+
+            int maxAllowedZoom = (mapType == "opentopo") ? 17 : 21;
+            int zoom = GoogleTileClient.CalculateOptimalZoomForTargetPixels(widthMeters, heightMeters, centerLat, safeTargetPixels, 5, maxAllowedZoom);
+
+            ComputeTileBoundsFor4Corners(ptSW, ptSE, ptNE, ptNW, ref zoom, out int minTX, out int maxTX, out int minTY, out int maxTY);
+            int tileCount = (maxTX - minTX + 1) * (maxTY - minTY + 1);
+            return (outWidth, outHeight, zoom, tileCount);
+        }
+
+        private static void ComputeTileBoundsFor4Corners(
+            LatLonPoint ptSW, LatLonPoint ptSE, LatLonPoint ptNE, LatLonPoint ptNW,
+            ref int zoom, out int minTX, out int maxTX, out int minTY, out int maxTY)
+        {
+            while (true)
+            {
+                var tSW = VN2000Transform.LatLonToTile(ptSW.Latitude, ptSW.Longitude, zoom);
+                var tSE = VN2000Transform.LatLonToTile(ptSE.Latitude, ptSE.Longitude, zoom);
+                var tNE = VN2000Transform.LatLonToTile(ptNE.Latitude, ptNE.Longitude, zoom);
+                var tNW = VN2000Transform.LatLonToTile(ptNW.Latitude, ptNW.Longitude, zoom);
+
+                minTX = Math.Min(Math.Min(tSW.tileX, tSE.tileX), Math.Min(tNE.tileX, tNW.tileX));
+                maxTX = Math.Max(Math.Max(tSW.tileX, tSE.tileX), Math.Max(tNE.tileX, tNW.tileX));
+                minTY = Math.Min(Math.Min(tSW.tileY, tSE.tileY), Math.Min(tNE.tileY, tNW.tileY));
+                maxTY = Math.Max(Math.Max(tSW.tileY, tSE.tileY), Math.Max(tNE.tileY, tNW.tileY));
+
+                int countX = maxTX - minTX + 1;
+                int countY = maxTY - minTY + 1;
+                if ((countX <= 44 && countY <= 44 && countX * countY <= 1500) || zoom <= 5)
+                {
+                    break;
+                }
+                zoom--;
+            }
+        }
+
+        public static CaptureResult ProcessCaptureArea(
+            double minX, double maxX, double minY, double maxY,
+            ProvinceCrs crs, string mapType, int targetPixels,
+            string saveDir, bool exportWorldFile, string filePrefix = "BinhDo_VN2000")
+        {
+            if (crs == null) return null;
+            if (string.IsNullOrEmpty(mapType) || mapType.Contains("svv")) mapType = "y";
+
+            double unitScale = (Math.Abs(minX) > 10000000 || Math.Abs(minY) > 10000000) ? 0.001 : 1.0;
+            double minX_m = Math.Min(minX, maxX) * unitScale;
+            double maxX_m = Math.Max(minX, maxX) * unitScale;
+            double minY_m = Math.Min(minY, maxY) * unitScale;
+            double maxY_m = Math.Max(minY, maxY) * unitScale;
+
+            double widthMeters = maxX_m - minX_m;
+            double heightMeters = maxY_m - minY_m;
+            if (widthMeters <= 1.0 || heightMeters <= 1.0) return null;
+
+            int safeTargetPixels = Math.Max(512, Math.Min(10240, targetPixels));
+            int outWidth, outHeight;
+            if (widthMeters >= heightMeters)
+            {
+                outWidth = safeTargetPixels;
+                outHeight = Math.Max(64, (int)Math.Round(safeTargetPixels * (heightMeters / widthMeters)));
+            }
+            else
+            {
+                outHeight = safeTargetPixels;
+                outWidth = Math.Max(64, (int)Math.Round(safeTargetPixels * (widthMeters / heightMeters)));
+            }
+
+            var ptSW = VN2000Transform.VN2000ToWGS84(minX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptSE = VN2000Transform.VN2000ToWGS84(maxX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptNE = VN2000Transform.VN2000ToWGS84(maxX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptNW = VN2000Transform.VN2000ToWGS84(minX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
+            double centerLat = (ptSW.Latitude + ptSE.Latitude + ptNE.Latitude + ptNW.Latitude) / 4.0;
+
+            int maxAllowedZoom = (mapType == "opentopo") ? 17 : 21;
+            int zoom = GoogleTileClient.CalculateOptimalZoomForTargetPixels(widthMeters, heightMeters, centerLat, safeTargetPixels, 5, maxAllowedZoom);
+
+            ComputeTileBoundsFor4Corners(ptSW, ptSE, ptNE, ptNW, ref zoom, out int minTX, out int maxTX, out int minTY, out int maxTY);
+
+            string stitchedTemp = GoogleTileClient.StitchTilesToFileAsync(minTX, maxTX, minTY, maxTY, zoom, mapType).GetAwaiter().GetResult();
+            if (string.IsNullOrEmpty(stitchedTemp) || !File.Exists(stitchedTemp))
+            {
+                return null;
+            }
+
+            try
+            {
+                if (!Directory.Exists(saveDir)) Directory.CreateDirectory(saveDir);
+
+                var pxNW = GoogleTileClient.LatLonToWorldPixel(ptNW.Latitude, ptNW.Longitude, zoom);
+                var pxNE = GoogleTileClient.LatLonToWorldPixel(ptNE.Latitude, ptNE.Longitude, zoom);
+                var pxSE = GoogleTileClient.LatLonToWorldPixel(ptSE.Latitude, ptSE.Longitude, zoom);
+                var pxSW = GoogleTileClient.LatLonToWorldPixel(ptSW.Latitude, ptSW.Longitude, zoom);
+
+                double offsetX = minTX * 256.0;
+                double offsetY = minTY * 256.0;
+
+                bool usePng = (mapType == "osm" || mapType == "opentopo" || mapType == "cyclosm");
+                string outExt = usePng ? ".png" : ".jpg";
+                string finalImgPath = Path.Combine(saveDir, $"{filePrefix}_{DateTime.Now:yyyyMMdd_HHmmss}{outExt}");
+
+                bool warped = GoogleTileClient.WarpMercatorToFlatVN2000(
+                    stitchedTemp,
+                    finalImgPath,
+                    pxNW.px - offsetX, pxNW.py - offsetY,
+                    pxNE.px - offsetX, pxNE.py - offsetY,
+                    pxSE.px - offsetX, pxSE.py - offsetY,
+                    pxSW.px - offsetX, pxSW.py - offsetY,
+                    outWidth,
+                    outHeight);
+
+                if (!warped || !File.Exists(finalImgPath))
+                {
+                    return null;
+                }
+
+                string worldFilePath = null;
+                if (exportWorldFile)
+                {
+                    worldFilePath = GoogleTileClient.WriteWorldFile(finalImgPath, minX_m, maxY_m, widthMeters, heightMeters, outWidth, outHeight);
+                }
+
+                return new CaptureResult
+                {
+                    ImagePath = finalImgPath,
+                    WorldFilePath = worldFilePath,
+                    OriginX = minX_m / unitScale,
+                    OriginY = minY_m / unitScale,
+                    WidthMeters = widthMeters / unitScale,
+                    HeightMeters = heightMeters / unitScale,
+                    PhysicalWidthMeters = widthMeters,
+                    PhysicalHeightMeters = heightMeters,
+                    PixelWidth = outWidth,
+                    PixelHeight = outHeight,
+                    ZoomLevel = zoom
+                };
+            }
+            finally
+            {
+                try { if (File.Exists(stitchedTemp)) File.Delete(stitchedTemp); } catch { }
+            }
         }
 
         public static void CreateWorldFile(string imagePath, double topLeftX, double topLeftY, double widthMeters, double heightMeters)
         {
-            try
-            {
-                using (var bmp = new System.Drawing.Bitmap(imagePath))
-                {
-                    double pixelSizeX = widthMeters / bmp.Width;
-                    double pixelSizeY = -heightMeters / bmp.Height;
+            GoogleTileClient.WriteWorldFile(imagePath, topLeftX, topLeftY, widthMeters, heightMeters);
+        }
 
-                    string ext = Path.GetExtension(imagePath).ToLower();
-                    string worldExt = (ext == ".jpg" || ext == ".jpeg") ? ".jgw" : ((ext == ".tif" || ext == ".tiff") ? ".tfw" : ".pgw");
-                    string worldFilePath = Path.ChangeExtension(imagePath, worldExt);
-
-                    string[] lines = new string[]
-                    {
-                        pixelSizeX.ToString("F6", System.Globalization.CultureInfo.InvariantCulture),
-                        "0.000000",
-                        "0.000000",
-                        pixelSizeY.ToString("F6", System.Globalization.CultureInfo.InvariantCulture),
-                        topLeftX.ToString("F3", System.Globalization.CultureInfo.InvariantCulture),
-                        topLeftY.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
-                    };
-                    File.WriteAllLines(worldFilePath, lines);
-                }
-            }
-            catch { }
+        public static void InsertCapturedImageToCad(Document doc, string imgPath, double originX, double originY, double cadWidth, double cadHeight)
+        {
+            InsertPermanentRasterImage(doc, imgPath, originX, originY, cadWidth, cadHeight);
         }
 
         private static void InsertPermanentRasterImage(Document doc, string imgPath, double originX, double originY, double cadWidth, double cadHeight)
@@ -341,21 +471,39 @@ namespace AVMap.Enji
                     catch { }
                 }
 
+                // Đặt chất lượng hiển thị ảnh Raster của bản vẽ lên High
+                try
+                {
+                    DBDictionary nod = (DBDictionary)tr.GetObject(db.NamedObjectsDictionaryId, OpenMode.ForRead);
+                    const string imageVarsKey = "ACAD_IMAGE_VARS";
+                    if (nod.Contains(imageVarsKey))
+                    {
+                        ObjectId varsId = nod.GetAt(imageVarsKey);
+                        if (varsId.IsValid && !varsId.IsErased)
+                        {
+                            if (tr.GetObject(varsId, OpenMode.ForWrite) is RasterVariables rv && rv.ImageQuality != ImageQuality.High)
+                            {
+                                rv.ImageQuality = ImageQuality.High;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        nod.UpgradeOpen();
+                        RasterVariables rv = new RasterVariables
+                        {
+                            ImageQuality = ImageQuality.High
+                        };
+                        nod.SetAt(imageVarsKey, rv);
+                        tr.AddNewlyCreatedDBObject(rv, true);
+                    }
+                }
+                catch { }
+
                 tr.Commit();
             }
 
             try { doc.Editor.UpdateScreen(); } catch { }
-        }
-
-        private static int CalculateOptimalZoom(double maxDimMeters)
-        {
-            if (maxDimMeters > 30000) return 12;
-            if (maxDimMeters > 15000) return 14;
-            if (maxDimMeters > 6000) return 15;
-            if (maxDimMeters > 2500) return 16;
-            if (maxDimMeters > 1000) return 17;
-            if (maxDimMeters > 400) return 18;
-            return 19;
         }
     }
 }

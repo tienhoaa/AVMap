@@ -12,6 +12,7 @@ namespace AVMap
 {
     public class Commands : IExtensionApplication
     {
+        private static bool _wasMapRunningBeforeSave = false;
         static Commands()
         {
             AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
@@ -131,13 +132,31 @@ namespace AVMap
                 Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentDestroyed -= DocumentManager_DocumentDestroyed;
                 Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentDestroyed += DocumentManager_DocumentDestroyed;
 
+                // Hộ vệ lưu file: Chống lưu ảnh nền tạm vào DWG, triệt tiêu 100% rác XREF
+                Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentLockModeChanged -= DocumentManager_DocumentLockModeChanged;
+                Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentLockModeChanged += DocumentManager_DocumentLockModeChanged;
+
+                Autodesk.AutoCAD.ApplicationServices.Application.Idle -= Application_Idle_SaveRestore;
+                Autodesk.AutoCAD.ApplicationServices.Application.Idle += Application_Idle_SaveRestore;
+
+                Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentActivated -= DocumentManager_DocumentActivated;
+                Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentActivated += DocumentManager_DocumentActivated;
+
+                // Tự động kiểm tra bản vẽ hiện tại lúc vừa nạp plugin
+                var curDoc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+                if (curDoc != null)
+                {
+                    RealtimeMapEngine.PurgeLegacyXrefJunkSilent(curDoc);
+                }
+
                 RibbonManager.InitializeRibbon();
+                MenuBarManager.InitializeMenuBar();
                 var ed = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument?.Editor;
                 ed?.WriteMessage("\n=======================================================");
                 ed?.WriteMessage("\n  AVMap - Bản Đồ Nền & GIS AutoCAD (Đã khởi động thành công!)");
                 ed?.WriteMessage("\n  Đã kích hoạt Hộ Vệ FILEDIA = 1 (Chống lỗi mất hộp thoại file)");
-                ed?.WriteMessage("\n  Thanh Ribbon AVMap đã sẵn sàng trên thanh công cụ.");
-                ed?.WriteMessage("\n  Gõ lệnh AVHELP hoặc AVHD để mở Bảng Hướng Dẫn Sử Dụng.");
+                ed?.WriteMessage("\n  Thanh Ribbon & Menu Bar AVMap đã sẵn sàng trên thanh công cụ.");
+                ed?.WriteMessage("\n  Gõ AVMENU để bật Classic Menu Bar | AVHELP để mở Hướng Dẫn.");
                 ed?.WriteMessage("\n=======================================================\n");
 
                 // Tự động mở Hướng dẫn sử dụng khi nạp AVMap
@@ -192,12 +211,71 @@ namespace AVMap
             RibbonManager.CreateRibbon();
         }
 
+        [CommandMethod("AVMENU")]
+        [CommandMethod("AVMENUBAR")]
+        public void ShowMenuBarCommand()
+        {
+            MenuBarManager.ShowMenuBar(true);
+        }
+
         public void Terminate()
         {
             try { Autodesk.AutoCAD.ApplicationServices.Application.Idle -= FilediaGuardian_OnIdle; } catch { }
             try { Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentDestroyed -= DocumentManager_DocumentDestroyed; } catch { }
+            try { Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentLockModeChanged -= DocumentManager_DocumentLockModeChanged; } catch { }
+            try { Autodesk.AutoCAD.ApplicationServices.Application.Idle -= Application_Idle_SaveRestore; } catch { }
+            try { Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.DocumentActivated -= DocumentManager_DocumentActivated; } catch { }
+            MenuBarManager.RemoveMenuBar();
             RealtimeMapEngine.Stop();
             CleanAllTempCaches();
+        }
+
+        private static void DocumentManager_DocumentLockModeChanged(object sender, DocumentLockModeChangedEventArgs e)
+        {
+            try
+            {
+                string cmd = e.GlobalCommandName?.ToUpperInvariant();
+                if (cmd == "QSAVE" || cmd == "SAVE" || cmd == "SAVEAS" || cmd == "WBLOCK")
+                {
+                    Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+                    if (doc != null && RealtimeMapEngine.IsRunning)
+                    {
+                        _wasMapRunningBeforeSave = true;
+                        RealtimeMapEngine.PurgeForSave(doc);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void Application_Idle_SaveRestore(object sender, EventArgs e)
+        {
+            if (_wasMapRunningBeforeSave)
+            {
+                _wasMapRunningBeforeSave = false;
+                try
+                {
+                    Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+                    if (doc != null && !doc.IsDisposed && RealtimeMapEngine.IsRunning)
+                    {
+                        RealtimeMapEngine.TriggerUpdate();
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static void DocumentManager_DocumentActivated(object sender, DocumentCollectionEventArgs e)
+        {
+            try
+            {
+                Document doc = e.Document;
+                if (doc != null && !doc.IsDisposed)
+                {
+                    RealtimeMapEngine.PurgeLegacyXrefJunkSilent(doc);
+                }
+            }
+            catch { }
         }
 
         private static void DocumentManager_DocumentDestroyed(object sender, DocumentDestroyedEventArgs e)
@@ -227,7 +305,33 @@ namespace AVMap
             {
                 CleanAllTempCaches();
                 StreetViewService.RemoveMarker(doc);
-                ed?.WriteMessage("\n[AVMap] ĐÃ QUÉT DỌN SẠCH SẼ TOÀN BỘ FILE TẠM TRONG BỘ NHỚ ĐỆM (CACHE = 0 MB)!\n");
+                int purged = 0;
+                if (doc != null)
+                {
+                    purged = RealtimeMapEngine.PurgeBackground(doc);
+                }
+                ed?.WriteMessage($"\n[AVMap] ĐÃ QUÉT DỌN SẠCH SẼ TOÀN BỘ FILE TẠM (CACHE = 0 MB) & ĐÃ GỠ BỎ {purged} THAM CHIẾU XREF BẢN ĐỒ NỀN!\n");
+            }
+            catch (System.Exception ex)
+            {
+                ed?.WriteMessage($"\n[AVMap Lỗi]: {ex.Message}");
+            }
+        }
+
+        [CommandMethod("AVCLEANXR")]
+        [CommandMethod("AVPURGEXR")]
+        public void CleanXrefCommand()
+        {
+            Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+            var ed = doc?.Editor;
+            try
+            {
+                int purged = 0;
+                if (doc != null)
+                {
+                    purged = RealtimeMapEngine.PurgeBackground(doc);
+                }
+                ed?.WriteMessage($"\n[AVMap] ĐÃ QUÉT DỌN SẠCH {purged} THAM CHIẾU XREF BẢN ĐỒ NỀN RÁC (AVMap_BG_*) RA KHỎI BẢN VẼ!\n");
             }
             catch (System.Exception ex)
             {
@@ -266,6 +370,7 @@ namespace AVMap
         public void AvMapMenuCommand()
         {
             RibbonManager.CreateRibbon();
+            MenuBarManager.ShowMenuBar(false);
             Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
             var crs = CrsManager.GetActiveCrs(doc);
             string crsInfo = crs != null ? $"{crs.Name} (KTT {crs.CentralMeridian}°)" : "Chưa thiết lập";

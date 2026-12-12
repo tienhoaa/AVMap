@@ -12,10 +12,16 @@ namespace AVMap
     public class CaptureResult
     {
         public string ImagePath { get; set; }
+        public string WorldFilePath { get; set; }
         public double OriginX { get; set; }
         public double OriginY { get; set; }
         public double WidthMeters { get; set; }
         public double HeightMeters { get; set; }
+        public double PhysicalWidthMeters { get; set; }
+        public double PhysicalHeightMeters { get; set; }
+        public int PixelWidth { get; set; }
+        public int PixelHeight { get; set; }
+        public int ZoomLevel { get; set; }
     }
 
     public static class CaptureService
@@ -90,54 +96,144 @@ namespace AVMap
             double maxY = cy + viewHeight / 2.0;
 
             string saveDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "AVMap_BinhDo");
-            var result = ProcessCaptureArea(minX, maxX, minY, maxY, crs, GoogleTileClient.ActiveMapType, 64, 1, saveDir, true);
+            string mapType = GoogleTileClient.ActiveMapType;
+            if (string.IsNullOrEmpty(mapType) || mapType.Contains("svv")) mapType = "y";
+            var result = ProcessCaptureArea(minX, maxX, minY, maxY, crs, mapType, 3840, saveDir, true);
             if (result != null)
             {
                 InsertCapturedImageToCad(doc, result.ImagePath, result.OriginX, result.OriginY, result.WidthMeters, result.HeightMeters);
+                ed.WriteMessage($"\n[AVMap] Đã chụp khung nhìn siêu nét 4K ({result.PixelWidth}x{result.PixelHeight} px, Zoom {result.ZoomLevel}) và nắn phẳng 4 góc VN-2000: {result.ImagePath}\n");
             }
         }
 
         /// <summary>
-        /// Xử lý tải và ghép ảnh bình đồ từ vệ tinh (Chạy trên luồng nền an toàn)
+        /// Ước tính kích thước pixel và cấp zoom cho vùng chọn theo độ phân giải đích
+        /// </summary>
+        public static (int pixelWidth, int pixelHeight, int zoom, int tileCount) EstimateCaptureOutput(
+            double minX, double maxX, double minY, double maxY,
+            ProvinceCrs crs, string mapType, int targetPixels)
+        {
+            double unitScale = (Math.Abs(minX) > 10000000 || Math.Abs(minY) > 10000000) ? 0.001 : 1.0;
+            double minX_m = Math.Min(minX, maxX) * unitScale;
+            double maxX_m = Math.Max(minX, maxX) * unitScale;
+            double minY_m = Math.Min(minY, maxY) * unitScale;
+            double maxY_m = Math.Max(minY, maxY) * unitScale;
+
+            double widthMeters = Math.Max(1.0, maxX_m - minX_m);
+            double heightMeters = Math.Max(1.0, maxY_m - minY_m);
+
+            int safeTargetPixels = Math.Max(512, Math.Min(10240, targetPixels));
+            int outWidth, outHeight;
+            if (widthMeters >= heightMeters)
+            {
+                outWidth = safeTargetPixels;
+                outHeight = Math.Max(64, (int)Math.Round(safeTargetPixels * (heightMeters / widthMeters)));
+            }
+            else
+            {
+                outHeight = safeTargetPixels;
+                outWidth = Math.Max(64, (int)Math.Round(safeTargetPixels * (widthMeters / heightMeters)));
+            }
+
+            if (crs == null) return (outWidth, outHeight, 18, 0);
+
+            var ptSW = VN2000Transform.VN2000ToWGS84(minX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptSE = VN2000Transform.VN2000ToWGS84(maxX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptNE = VN2000Transform.VN2000ToWGS84(maxX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptNW = VN2000Transform.VN2000ToWGS84(minX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
+            double centerLat = (ptSW.Latitude + ptSE.Latitude + ptNE.Latitude + ptNW.Latitude) / 4.0;
+
+            int maxAllowedZoom = (mapType == "opentopo") ? 17 : 21;
+            int zoom = GoogleTileClient.CalculateOptimalZoomForTargetPixels(widthMeters, heightMeters, centerLat, safeTargetPixels, 5, maxAllowedZoom);
+
+            ComputeTileBoundsFor4Corners(ptSW, ptSE, ptNE, ptNW, ref zoom, out int minTX, out int maxTX, out int minTY, out int maxTY);
+            int tileCount = (maxTX - minTX + 1) * (maxTY - minTY + 1);
+            return (outWidth, outHeight, zoom, tileCount);
+        }
+
+        private static void ComputeTileBoundsFor4Corners(
+            LatLonPoint ptSW, LatLonPoint ptSE, LatLonPoint ptNE, LatLonPoint ptNW,
+            ref int zoom, out int minTX, out int maxTX, out int minTY, out int maxTY)
+        {
+            while (true)
+            {
+                var tSW = VN2000Transform.LatLonToTile(ptSW.Latitude, ptSW.Longitude, zoom);
+                var tSE = VN2000Transform.LatLonToTile(ptSE.Latitude, ptSE.Longitude, zoom);
+                var tNE = VN2000Transform.LatLonToTile(ptNE.Latitude, ptNE.Longitude, zoom);
+                var tNW = VN2000Transform.LatLonToTile(ptNW.Latitude, ptNW.Longitude, zoom);
+
+                minTX = Math.Min(Math.Min(tSW.tileX, tSE.tileX), Math.Min(tNE.tileX, tNW.tileX));
+                maxTX = Math.Max(Math.Max(tSW.tileX, tSE.tileX), Math.Max(tNE.tileX, tNW.tileX));
+                minTY = Math.Min(Math.Min(tSW.tileY, tSE.tileY), Math.Min(tNE.tileY, tNW.tileY));
+                maxTY = Math.Max(Math.Max(tSW.tileY, tSE.tileY), Math.Max(tNE.tileY, tNW.tileY));
+
+                int countX = maxTX - minTX + 1;
+                int countY = maxTY - minTY + 1;
+                if ((countX <= 44 && countY <= 44 && countX * countY <= 1500) || zoom <= 5)
+                {
+                    break;
+                }
+                zoom--;
+            }
+        }
+
+        /// <summary>
+        /// Overload tương thích ngược: quy đổi preset cũ sang độ phân giải đích theo pixel
         /// </summary>
         public static CaptureResult ProcessCaptureArea(
             double minX, double maxX, double minY, double maxY,
             ProvinceCrs crs, string mapType, int maxTiles, int zoomOffset,
             string saveDir, bool exportWorldFile)
         {
-            double widthMeters = maxX - minX;
-            double heightMeters = maxY - minY;
+            int targetPixels = zoomOffset > 0 ? 3840 : (zoomOffset == 0 ? 2560 : 1920);
+            return ProcessCaptureArea(minX, maxX, minY, maxY, crs, mapType, targetPixels, saveDir, exportWorldFile);
+        }
 
-            int zoom = Math.Max(5, Math.Min(20, CalculateOptimalZoom(heightMeters) + zoomOffset));
-            if (mapType == "opentopo" && zoom > 17) zoom = 17;
+        /// <summary>
+        /// Xử lý tải tile phủ trọn 4 góc VN-2000, nắn phối cảnh về hình chữ nhật phẳng (Magick.NET Lanczos) và xuất World File
+        /// </summary>
+        public static CaptureResult ProcessCaptureArea(
+            double minX, double maxX, double minY, double maxY,
+            ProvinceCrs crs, string mapType, int targetPixels,
+            string saveDir, bool exportWorldFile)
+        {
+            if (crs == null) return null;
+            if (string.IsNullOrEmpty(mapType) || mapType.Contains("svv")) mapType = "y";
 
-            var ptSW = VN2000Transform.VN2000ToWGS84(minX, minY, crs.CentralMeridian, crs.ScaleFactor);
-            var ptNE = VN2000Transform.VN2000ToWGS84(maxX, maxY, crs.CentralMeridian, crs.ScaleFactor);
+            double unitScale = (Math.Abs(minX) > 10000000 || Math.Abs(minY) > 10000000) ? 0.001 : 1.0;
+            double minX_m = Math.Min(minX, maxX) * unitScale;
+            double maxX_m = Math.Max(minX, maxX) * unitScale;
+            double minY_m = Math.Min(minY, maxY) * unitScale;
+            double maxY_m = Math.Max(minY, maxY) * unitScale;
 
-            var (tileMinX, tileMaxY) = VN2000Transform.LatLonToTile(ptSW.Latitude, ptSW.Longitude, zoom);
-            var (tileMaxX, tileMinY) = VN2000Transform.LatLonToTile(ptNE.Latitude, ptNE.Longitude, zoom);
+            double widthMeters = maxX_m - minX_m;
+            double heightMeters = maxY_m - minY_m;
+            if (widthMeters <= 1.0 || heightMeters <= 1.0) return null;
 
-            int minTX = Math.Min(tileMinX, tileMaxX);
-            int maxTX = Math.Max(tileMinX, tileMaxX);
-            int minTY = Math.Min(tileMinY, tileMaxY);
-            int maxTY = Math.Max(tileMinY, tileMaxY);
-
-            while ((maxTX - minTX + 1) * (maxTY - minTY + 1) > maxTiles && zoom > 6)
+            int safeTargetPixels = Math.Max(512, Math.Min(10240, targetPixels));
+            int outWidth, outHeight;
+            if (widthMeters >= heightMeters)
             {
-                zoom--;
-                var t1 = VN2000Transform.LatLonToTile(ptSW.Latitude, ptSW.Longitude, zoom);
-                var t2 = VN2000Transform.LatLonToTile(ptNE.Latitude, ptNE.Longitude, zoom);
-                minTX = Math.Min(t1.tileX, t2.tileX);
-                maxTX = Math.Max(t1.tileX, t2.tileX);
-                minTY = Math.Min(t1.tileY, t2.tileY);
-                maxTY = Math.Max(t1.tileY, t2.tileY);
+                outWidth = safeTargetPixels;
+                outHeight = Math.Max(64, (int)Math.Round(safeTargetPixels * (heightMeters / widthMeters)));
+            }
+            else
+            {
+                outHeight = safeTargetPixels;
+                outWidth = Math.Max(64, (int)Math.Round(safeTargetPixels * (widthMeters / heightMeters)));
             }
 
-            var nwGeo = VN2000Transform.TileToLatLon(minTX, minTY, zoom);
-            var seGeo = VN2000Transform.TileToLatLon(maxTX + 1, maxTY + 1, zoom);
+            // Chuyển đổi cả 4 góc VN-2000 sang WGS-84
+            var ptSW = VN2000Transform.VN2000ToWGS84(minX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptSE = VN2000Transform.VN2000ToWGS84(maxX_m, minY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptNE = VN2000Transform.VN2000ToWGS84(maxX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
+            var ptNW = VN2000Transform.VN2000ToWGS84(minX_m, maxY_m, crs.CentralMeridian, crs.ScaleFactor);
+            double centerLat = (ptSW.Latitude + ptSE.Latitude + ptNE.Latitude + ptNW.Latitude) / 4.0;
 
-            var nwCad = VN2000Transform.WGS84ToVN2000(nwGeo.Latitude, nwGeo.Longitude, crs.CentralMeridian, crs.ScaleFactor);
-            var seCad = VN2000Transform.WGS84ToVN2000(seGeo.Latitude, seGeo.Longitude, crs.CentralMeridian, crs.ScaleFactor);
+            int maxAllowedZoom = (mapType == "opentopo") ? 17 : 21;
+            int zoom = GoogleTileClient.CalculateOptimalZoomForTargetPixels(widthMeters, heightMeters, centerLat, safeTargetPixels, 5, maxAllowedZoom);
+
+            ComputeTileBoundsFor4Corners(ptSW, ptSE, ptNE, ptNW, ref zoom, out int minTX, out int maxTX, out int minTY, out int maxTY);
 
             string stitchedTemp = GoogleTileClient.StitchTilesToFileAsync(minTX, maxTX, minTY, maxTY, zoom, mapType).GetAwaiter().GetResult();
             if (string.IsNullOrEmpty(stitchedTemp) || !File.Exists(stitchedTemp))
@@ -145,58 +241,68 @@ namespace AVMap
                 return null;
             }
 
-            if (!Directory.Exists(saveDir)) Directory.CreateDirectory(saveDir);
-
-            string ext = Path.GetExtension(stitchedTemp);
-            string finalImgPath = Path.Combine(saveDir, $"BinhDo_VN2000_{DateTime.Now:yyyyMMdd_HHmmss}{ext}");
-            File.Copy(stitchedTemp, finalImgPath, true);
-
-            double finalOriginX = nwCad.X;
-            double finalOriginY = seCad.Y;
-            double finalWidth = seCad.X - nwCad.X;
-            double finalHeight = nwCad.Y - seCad.Y;
-
-            if (exportWorldFile)
+            try
             {
-                CreateWorldFile(finalImgPath, finalOriginX, finalOriginY + finalHeight, finalWidth, finalHeight);
+                if (!Directory.Exists(saveDir)) Directory.CreateDirectory(saveDir);
+
+                // Tính chính xác tọa độ pixel của 4 góc trên ảnh Web Mercator ghép
+                var pxNW = GoogleTileClient.LatLonToWorldPixel(ptNW.Latitude, ptNW.Longitude, zoom);
+                var pxNE = GoogleTileClient.LatLonToWorldPixel(ptNE.Latitude, ptNE.Longitude, zoom);
+                var pxSE = GoogleTileClient.LatLonToWorldPixel(ptSE.Latitude, ptSE.Longitude, zoom);
+                var pxSW = GoogleTileClient.LatLonToWorldPixel(ptSW.Latitude, ptSW.Longitude, zoom);
+
+                double offsetX = minTX * 256.0;
+                double offsetY = minTY * 256.0;
+
+                bool usePng = (mapType == "osm" || mapType == "opentopo" || mapType == "cyclosm");
+                string outExt = usePng ? ".png" : ".jpg";
+                string finalImgPath = Path.Combine(saveDir, $"BinhDo_VN2000_{DateTime.Now:yyyyMMdd_HHmmss}{outExt}");
+
+                bool warped = GoogleTileClient.WarpMercatorToFlatVN2000(
+                    stitchedTemp,
+                    finalImgPath,
+                    pxNW.px - offsetX, pxNW.py - offsetY,
+                    pxNE.px - offsetX, pxNE.py - offsetY,
+                    pxSE.px - offsetX, pxSE.py - offsetY,
+                    pxSW.px - offsetX, pxSW.py - offsetY,
+                    outWidth,
+                    outHeight);
+
+                if (!warped || !File.Exists(finalImgPath))
+                {
+                    return null;
+                }
+
+                string worldFilePath = null;
+                if (exportWorldFile)
+                {
+                    worldFilePath = GoogleTileClient.WriteWorldFile(finalImgPath, minX_m, maxY_m, widthMeters, heightMeters, outWidth, outHeight);
+                }
+
+                return new CaptureResult
+                {
+                    ImagePath = finalImgPath,
+                    WorldFilePath = worldFilePath,
+                    OriginX = minX_m / unitScale,
+                    OriginY = minY_m / unitScale,
+                    WidthMeters = widthMeters / unitScale,
+                    HeightMeters = heightMeters / unitScale,
+                    PhysicalWidthMeters = widthMeters,
+                    PhysicalHeightMeters = heightMeters,
+                    PixelWidth = outWidth,
+                    PixelHeight = outHeight,
+                    ZoomLevel = zoom
+                };
             }
-
-            return new CaptureResult
+            finally
             {
-                ImagePath = finalImgPath,
-                OriginX = finalOriginX,
-                OriginY = finalOriginY,
-                WidthMeters = finalWidth,
-                HeightMeters = finalHeight
-            };
+                try { if (File.Exists(stitchedTemp)) File.Delete(stitchedTemp); } catch { }
+            }
         }
 
         public static void CreateWorldFile(string imagePath, double topLeftX, double topLeftY, double widthMeters, double heightMeters)
         {
-            try
-            {
-                using (var bmp = new System.Drawing.Bitmap(imagePath))
-                {
-                    double pixelSizeX = widthMeters / bmp.Width;
-                    double pixelSizeY = -heightMeters / bmp.Height;
-
-                    string ext = Path.GetExtension(imagePath).ToLower();
-                    string worldExt = (ext == ".jpg" || ext == ".jpeg") ? ".jgw" : ((ext == ".tif" || ext == ".tiff") ? ".tfw" : ".pgw");
-                    string worldFilePath = Path.ChangeExtension(imagePath, worldExt);
-
-                    string[] lines = new string[]
-                    {
-                        pixelSizeX.ToString("F6", System.Globalization.CultureInfo.InvariantCulture),
-                        "0.000000",
-                        "0.000000",
-                        pixelSizeY.ToString("F6", System.Globalization.CultureInfo.InvariantCulture),
-                        topLeftX.ToString("F3", System.Globalization.CultureInfo.InvariantCulture),
-                        topLeftY.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
-                    };
-                    File.WriteAllLines(worldFilePath, lines);
-                }
-            }
-            catch { }
+            GoogleTileClient.WriteWorldFile(imagePath, topLeftX, topLeftY, widthMeters, heightMeters);
         }
 
         public static void InsertCapturedImageToCad(Document doc, string imgPath, double originX, double originY, double widthMeters, double heightMeters)
@@ -274,21 +380,39 @@ namespace AVMap
                     catch { }
                 }
 
+                // Đặt chất lượng hiển thị ảnh Raster của bản vẽ lên High
+                try
+                {
+                    DBDictionary nod = (DBDictionary)tr.GetObject(db.NamedObjectsDictionaryId, OpenMode.ForRead);
+                    const string imageVarsKey = "ACAD_IMAGE_VARS";
+                    if (nod.Contains(imageVarsKey))
+                    {
+                        ObjectId varsId = nod.GetAt(imageVarsKey);
+                        if (varsId.IsValid && !varsId.IsErased)
+                        {
+                            if (tr.GetObject(varsId, OpenMode.ForWrite) is RasterVariables rv && rv.ImageQuality != ImageQuality.High)
+                            {
+                                rv.ImageQuality = ImageQuality.High;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        nod.UpgradeOpen();
+                        RasterVariables rv = new RasterVariables
+                        {
+                            ImageQuality = ImageQuality.High
+                        };
+                        nod.SetAt(imageVarsKey, rv);
+                        tr.AddNewlyCreatedDBObject(rv, true);
+                    }
+                }
+                catch { }
+
                 tr.Commit();
             }
             try { doc.Editor?.Regen(); } catch { }
             doc.Editor?.UpdateScreen();
-        }
-
-        private static int CalculateOptimalZoom(double heightMeters)
-        {
-            if (heightMeters > 30000) return 12;
-            if (heightMeters > 15000) return 14;
-            if (heightMeters > 6000) return 15;
-            if (heightMeters > 2500) return 16;
-            if (heightMeters > 1000) return 17;
-            if (heightMeters > 400) return 18;
-            return 19;
         }
     }
 }

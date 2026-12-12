@@ -56,8 +56,45 @@ namespace AVMap
                 }
             }
 
+            cmbMapSource.SelectionChanged += (s, e) => UpdateEstimatedOutput();
+            cmbResolutionPreset.SelectionChanged += (s, e) => UpdateEstimatedOutput();
+
             // Mặc định lấy theo khung nhìn hiện tại nếu có
             LoadCurrentViewCoordinates();
+        }
+
+        private int GetSelectedTargetPixels()
+        {
+            if (cmbResolutionPreset?.SelectedItem is ComboBoxItem item &&
+                int.TryParse(item.Tag?.ToString(), out int px))
+            {
+                return px;
+            }
+            return 3840;
+        }
+
+        private string GetSelectedMapType()
+        {
+            return (cmbMapSource?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "y";
+        }
+
+        private void UpdateEstimatedOutput()
+        {
+            if (txtEstimatedOutput == null) return;
+            if (!hasArea || (maxX - minX < 5) || (maxY - minY < 5))
+            {
+                txtEstimatedOutput.Text = "Dự kiến xuất: Chưa chọn vùng | Nắn phẳng 4 góc VN-2000 (Lanczos + World File)";
+                return;
+            }
+
+            try
+            {
+                int targetPx = GetSelectedTargetPixels();
+                string mapType = GetSelectedMapType();
+                var est = CaptureService.EstimateCaptureOutput(minX, maxX, minY, maxY, crs, mapType, targetPx);
+                txtEstimatedOutput.Text = $"Dự kiến xuất: {est.pixelWidth} × {est.pixelHeight} px • Zoom {est.zoom} ({est.tileCount} mảnh tile) • Nắn phẳng 4 góc VN-2000 (Lanczos)";
+            }
+            catch { }
         }
 
         private void LoadCurrentViewCoordinates()
@@ -104,7 +141,8 @@ namespace AVMap
             txtCoord1.Text = $"Điểm 1 (Tây Nam): X={minX:F1}, Y={minY:F1}";
             txtCoord2.Text = $"Điểm 2 (Đông Bắc): X={maxX:F1}, Y={maxY:F1}";
             txtAreaDimensions.Text = $"Kích thước: Rộng {widthMeters:F1}m x Dài {heightMeters:F1}m | Diện tích: {areaSqM:N0} m² ({areaHa:F2} ha)";
-            txtStatus.Text = "Đã xác định phạm vi quét. Hãy chọn chất lượng và bấm Bắt đầu!";
+            txtStatus.Text = "Đã xác định phạm vi quét. Hãy chọn độ phân giải và bấm Bắt đầu!";
+            UpdateEstimatedOutput();
         }
 
         private void BtnPickArea_Click(object sender, RoutedEventArgs e)
@@ -181,27 +219,10 @@ namespace AVMap
                 }
             }
 
-            // Xác định chất lượng
-            int maxTiles = 64;
-            int zoomOffset = 1;
-            string qualityLabel = "Cực nét (Ultra HD)";
-
-            if (rbQualityMedium.IsChecked == true)
-            {
-                maxTiles = 36;
-                zoomOffset = 0;
-                qualityLabel = "Tiêu chuẩn (Full HD)";
-            }
-            else if (rbQualityFast.IsChecked == true)
-            {
-                maxTiles = 16;
-                zoomOffset = -1;
-                qualityLabel = "Nhanh (Thấp)";
-            }
-
-            // Nguồn bản đồ
-            ComboBoxItem selItem = cmbMapSource.SelectedItem as ComboBoxItem;
-            string mapType = selItem?.Tag?.ToString() ?? "y";
+            // Xác định độ phân giải đích (Preset) & nguồn bản đồ
+            int targetPixels = GetSelectedTargetPixels();
+            string qualityLabel = (cmbResolutionPreset.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? $"Auto ({targetPixels} px)";
+            string mapType = GetSelectedMapType();
 
             bool doInsertCad = chkInsertCad.IsChecked == true;
             bool doExportWorld = chkExportWorldFile.IsChecked == true;
@@ -210,11 +231,11 @@ namespace AVMap
             btnExecute.IsEnabled = false;
             pbProgress.Visibility = System.Windows.Visibility.Visible;
             pbProgress.IsIndeterminate = true;
-            txtStatus.Text = $"Đang kết nối vệ tinh và tải các mảnh gạch ảnh ({qualityLabel})...";
+            txtStatus.Text = $"Đang tải tile vệ tinh & nắn phẳng 4 góc VN-2000 ({targetPixels} px)...";
 
             try
             {
-                var result = await Task.Run(() => CaptureService.ProcessCaptureArea(minX, maxX, minY, maxY, crs, mapType, maxTiles, zoomOffset, saveDir, doExportWorld));
+                var result = await Task.Run(() => CaptureService.ProcessCaptureArea(minX, maxX, minY, maxY, crs, mapType, targetPixels, saveDir, doExportWorld));
 
                 if (result == null || string.IsNullOrEmpty(result.ImagePath) || !File.Exists(result.ImagePath))
                 {
@@ -226,18 +247,19 @@ namespace AVMap
                 // Chèn vào CAD trên UI Thread
                 if (doInsertCad && doc != null)
                 {
-                    txtStatus.Text = "Đang chèn ảnh vào AutoCAD ModelSpace...";
+                    txtStatus.Text = "Đang chèn ảnh vào AutoCAD ModelSpace (High Quality)...";
                     CaptureService.InsertCapturedImageToCad(doc, result.ImagePath, result.OriginX, result.OriginY, result.WidthMeters, result.HeightMeters);
                 }
 
-                txtStatus.Text = $"✔ Hoàn tất! Đã lưu ảnh: {Path.GetFileName(result.ImagePath)}";
+                txtStatus.Text = $"✔ Hoàn tất ({result.PixelWidth}×{result.PixelHeight} px)! Đã lưu: {Path.GetFileName(result.ImagePath)}";
                 System.Windows.MessageBox.Show(
-                    $"ĐÃ XUẤT ẢNH BÌNH ĐỒ THÀNH CÔNG!\n\n" +
-                    $"• Kích thước: {result.WidthMeters:F1}m x {result.HeightMeters:F1}m\n" +
+                    $"ĐÃ XUẤT ẢNH BÌNH ĐỒ SIÊU NÉT THÀNH CÔNG!\n\n" +
+                    $"• Phạm vi thực tế: {result.PhysicalWidthMeters:F1}m × {result.PhysicalHeightMeters:F1}m\n" +
+                    $"• Độ phân giải: {result.PixelWidth} × {result.PixelHeight} px (Zoom {result.ZoomLevel}, Lanczos 4 góc)\n" +
                     $"• Điểm đặt Tây Nam: X={result.OriginX:F2}, Y={result.OriginY:F2}\n" +
                     $"• File ảnh: {result.ImagePath}\n" +
-                    (doExportWorld ? $"• World file: {Path.ChangeExtension(result.ImagePath, ".jgw")}\n" : "") +
-                    (doInsertCad ? $"• Đã chèn trực tiếp vào ModelSpace trên bản vẽ CAD!" : ""),
+                    (doExportWorld && !string.IsNullOrEmpty(result.WorldFilePath) ? $"• World file: {result.WorldFilePath}\n" : "") +
+                    (doInsertCad ? $"• Đã chèn trực tiếp vào ModelSpace (Raster Quality: High)!" : ""),
                     "AVMap - Hoàn Thành",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);

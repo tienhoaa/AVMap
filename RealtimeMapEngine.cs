@@ -502,6 +502,32 @@ namespace AVMap
                     ObjectId defId = ObjectId.Null;
                     RasterImageDef imgDef = null;
 
+                    // Quét sạch mọi định nghĩa rác cũ (như AVMap_BG_*) nếu còn sót trong từ điển ảnh
+                    var legacyKeys = new System.Collections.Generic.List<string>();
+                    foreach (DBDictionaryEntry entry in imgDict)
+                    {
+                        if (entry.Key.StartsWith("AVMap_BG_", StringComparison.OrdinalIgnoreCase) ||
+                            entry.Key.StartsWith("AVMAP_BG_", StringComparison.OrdinalIgnoreCase))
+                        {
+                            legacyKeys.Add(entry.Key);
+                        }
+                    }
+                    foreach (var lk in legacyKeys)
+                    {
+                        try
+                        {
+                            ObjectId oldId = imgDict.GetAt(lk);
+                            if (oldId.IsValid && !oldId.IsErased)
+                            {
+                                DBObject oldObj = tr.GetObject(oldId, OpenMode.ForWrite);
+                                if (oldObj is RasterImageDef rDef) { try { rDef.Unload(true); } catch { } }
+                                oldObj.Erase(true);
+                            }
+                        }
+                        catch { }
+                        try { imgDict.Remove(lk); } catch { }
+                    }
+
                     if (imgDict.Contains(BackgroundDefName))
                     {
                         defId = imgDict.GetAt(BackgroundDefName);
@@ -605,6 +631,35 @@ namespace AVMap
                         catch { }
                     }
 
+                    // Đặt chất lượng hiển thị ảnh Raster của bản vẽ lên High để ảnh vệ tinh sắc nét tối đa
+                    try
+                    {
+                        DBDictionary nod = (DBDictionary)tr.GetObject(db.NamedObjectsDictionaryId, OpenMode.ForRead);
+                        const string imageVarsKey = "ACAD_IMAGE_VARS";
+                        if (nod.Contains(imageVarsKey))
+                        {
+                            ObjectId varsId = nod.GetAt(imageVarsKey);
+                            if (varsId.IsValid && !varsId.IsErased)
+                            {
+                                if (tr.GetObject(varsId, OpenMode.ForWrite) is RasterVariables rv && rv.ImageQuality != ImageQuality.High)
+                                {
+                                    rv.ImageQuality = ImageQuality.High;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            nod.UpgradeOpen();
+                            RasterVariables rv = new RasterVariables
+                            {
+                                ImageQuality = ImageQuality.High
+                            };
+                            nod.SetAt(imageVarsKey, rv);
+                            tr.AddNewlyCreatedDBObject(rv, true);
+                        }
+                    }
+                    catch { }
+
                     tr.Commit();
                 }
 
@@ -647,45 +702,7 @@ namespace AVMap
                         ltr.IsOff = true;
                     }
 
-                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
-                    BlockTableRecord btr = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
-
-                    var defsToErase = new System.Collections.Generic.List<ObjectId>();
-
-                    RasterImage.EnableReactors(false);
-                    try
-                    {
-                        foreach (ObjectId id in btr)
-                        {
-                            if (id.IsValid && !id.IsErased)
-                            {
-                                Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
-                                if (ent is RasterImage rImg && ent.Layer == BackgroundLayerName)
-                                {
-                                    if (!rImg.ImageDefId.IsNull && rImg.ImageDefId.IsValid)
-                                    {
-                                        defsToErase.Add(rImg.ImageDefId);
-                                    }
-                                    ent.UpgradeOpen();
-                                    ent.Erase(true);
-                                }
-                            }
-                        }
-
-                        foreach (var defId in defsToErase)
-                        {
-                            try
-                            {
-                                DBObject defObj = tr.GetObject(defId, OpenMode.ForWrite);
-                                defObj.Erase(true);
-                            }
-                            catch { }
-                        }
-                    }
-                    finally
-                    {
-                        RasterImage.EnableReactors(true);
-                    }
+                    PurgeAllBackgroundJunk(db, tr);
 
                     tr.Commit();
                 }
@@ -698,12 +715,247 @@ namespace AVMap
             catch { }
         }
 
+        /// <summary>
+        /// Quét dọn triệt để và gỡ bỏ 100% mọi thực thể ảnh nền và các định nghĩa XREF rác (AVMap_BG_*) ra khỏi từ điển bản vẽ.
+        /// Giúp bảng External References (XREF) luôn sạch 100%, không bao giờ bị báo vàng Unreferenced hay Not Found.
+        /// </summary>
+        public static int PurgeAllBackgroundJunk(Database db, Transaction tr)
+        {
+            if (db == null || tr == null) return 0;
+            int count = 0;
+            try
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord btr = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+
+                var entitiesToErase = new System.Collections.Generic.List<ObjectId>();
+                RasterImage.EnableReactors(false);
+                try
+                {
+                    foreach (ObjectId id in btr)
+                    {
+                        if (id.IsValid && !id.IsErased)
+                        {
+                            if (tr.GetObject(id, OpenMode.ForRead) is RasterImage rImg)
+                            {
+                                bool isBg = rImg.Layer == BackgroundLayerName || rImg.Layer == "_AVMAP_STREETVIEW_COVERAGE_";
+                                if (!isBg && !rImg.ImageDefId.IsNull && rImg.ImageDefId.IsValid)
+                                {
+                                    try
+                                    {
+                                        DBObject defObj = tr.GetObject(rImg.ImageDefId, OpenMode.ForRead);
+                                        if (defObj is RasterImageDef rDef)
+                                        {
+                                            string fn = rDef.SourceFileName ?? "";
+                                            if (fn.IndexOf("AVMap", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                fn.IndexOf("GoogleTile", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                fn.IndexOf("BinhDo_Temp", StringComparison.OrdinalIgnoreCase) >= 0)
+                                            {
+                                                isBg = true;
+                                            }
+                                        }
+                                    }
+                                    catch { }
+                                }
+
+                                if (isBg)
+                                {
+                                    entitiesToErase.Add(id);
+                                }
+                            }
+                        }
+                    }
+
+                    foreach (var entId in entitiesToErase)
+                    {
+                        try
+                        {
+                            DBObject obj = tr.GetObject(entId, OpenMode.ForWrite);
+                            obj.Erase(true);
+                            count++;
+                        }
+                        catch { }
+                    }
+
+                    ObjectId imgDictId = RasterImageDef.GetImageDictionary(db);
+                    if (!imgDictId.IsNull && imgDictId.IsValid)
+                    {
+                        DBDictionary imgDict = (DBDictionary)tr.GetObject(imgDictId, OpenMode.ForWrite);
+                        var keysToRemove = new System.Collections.Generic.List<string>();
+
+                        foreach (DBDictionaryEntry entry in imgDict)
+                        {
+                            string key = entry.Key;
+                            if (string.IsNullOrEmpty(key)) continue;
+
+                            if (key.StartsWith("AVMap_BG", StringComparison.OrdinalIgnoreCase) ||
+                                key.StartsWith("AVMAP_BG", StringComparison.OrdinalIgnoreCase) ||
+                                key.StartsWith("AVMap_SVV", StringComparison.OrdinalIgnoreCase) ||
+                                key.StartsWith("AVMAP_SVV", StringComparison.OrdinalIgnoreCase) ||
+                                key.Equals(BackgroundDefName, StringComparison.OrdinalIgnoreCase) ||
+                                key.Equals("AVMap_SVV_DEF", StringComparison.OrdinalIgnoreCase) ||
+                                key.IndexOf("AVMap_BG_", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                keysToRemove.Add(key);
+                            }
+                            else
+                            {
+                                try
+                                {
+                                    if (entry.Value.IsValid && !entry.Value.IsErased)
+                                    {
+                                        DBObject defObj = tr.GetObject(entry.Value, OpenMode.ForRead);
+                                        if (defObj is RasterImageDef rDef)
+                                        {
+                                            string src = rDef.SourceFileName ?? "";
+                                            if (src.IndexOf("AVMap", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                                (src.IndexOf("Temp", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                 src.IndexOf("AppData", StringComparison.OrdinalIgnoreCase) >= 0))
+                                            {
+                                                keysToRemove.Add(key);
+                                            }
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+
+                        foreach (string key in keysToRemove)
+                        {
+                            try
+                            {
+                                ObjectId defId = imgDict.GetAt(key);
+                                if (defId.IsValid && !defId.IsErased)
+                                {
+                                    DBObject defObj = tr.GetObject(defId, OpenMode.ForWrite);
+                                    if (defObj is RasterImageDef rDef)
+                                    {
+                                        try { rDef.Unload(true); } catch { }
+                                    }
+                                    defObj.Erase(true);
+                                    count++;
+                                }
+                            }
+                            catch { }
+
+                            try
+                            {
+                                imgDict.Remove(key);
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                finally
+                {
+                    RasterImage.EnableReactors(true);
+                }
+            }
+            catch { }
+
+            return count;
+        }
+
+        public static int PurgeBackground(Document doc)
+        {
+            if (doc == null || doc.IsDisposed) return 0;
+            Database db = doc.Database;
+            if (db == null) return 0;
+            int count = 0;
+            try
+            {
+                using (doc.LockDocument())
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    count = PurgeAllBackgroundJunk(db, tr);
+                    tr.Commit();
+                }
+                GoogleTileClient.ClearStitchedCache();
+                previousImageFile = null;
+                try { doc.Editor?.Regen(); } catch { }
+                doc.Editor?.UpdateScreen();
+            }
+            catch { }
+            return count;
+        }
+
+        public static void PurgeForSave(Document doc)
+        {
+            if (doc == null || doc.IsDisposed) return;
+            Database db = doc.Database;
+            if (db == null) return;
+            try
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    PurgeAllBackgroundJunk(db, tr);
+                    tr.Commit();
+                }
+            }
+            catch
+            {
+                try
+                {
+                    using (doc.LockDocument())
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        PurgeAllBackgroundJunk(db, tr);
+                        tr.Commit();
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public static void PurgeLegacyXrefJunkSilent(Document doc)
+        {
+            if (doc == null || doc.IsDisposed) return;
+            Database db = doc.Database;
+            if (db == null) return;
+
+            try
+            {
+                bool hasJunk = false;
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    ObjectId imgDictId = RasterImageDef.GetImageDictionary(db);
+                    if (!imgDictId.IsNull && imgDictId.IsValid)
+                    {
+                        DBDictionary imgDict = (DBDictionary)tr.GetObject(imgDictId, OpenMode.ForRead);
+                        foreach (DBDictionaryEntry entry in imgDict)
+                        {
+                            string key = entry.Key;
+                            if (string.IsNullOrEmpty(key)) continue;
+                            if (key.StartsWith("AVMap_BG_", StringComparison.OrdinalIgnoreCase) ||
+                                key.StartsWith("AVMAP_BG_", StringComparison.OrdinalIgnoreCase))
+                            {
+                                hasJunk = true;
+                                break;
+                            }
+                        }
+                    }
+                    tr.Commit();
+                }
+
+                if (hasJunk)
+                {
+                    int cleaned = PurgeBackground(doc);
+                    if (cleaned > 0)
+                    {
+                        doc.Editor?.WriteMessage($"\n[AVMap] Đã tự động dọn sạch {cleaned} tham chiếu ảnh nền rác cũ (XREF) trong bản vẽ.");
+                    }
+                }
+            }
+            catch { }
+        }
+
         private static int CalculateOptimalZoom(double viewHeightMeters, double screenPixelHeight, double centerLat)
         {
             double metersPerPixel = viewHeightMeters / Math.Max(1.0, screenPixelHeight);
             double latRad = centerLat * Math.PI / 180.0;
             double z = Math.Round(Math.Log(156543.03 * Math.Cos(latRad) / metersPerPixel) / Math.Log(2.0));
-            return Math.Max(3, Math.Min(20, (int)z));
+            return Math.Max(3, Math.Min(21, (int)z));
         }
     }
 }
