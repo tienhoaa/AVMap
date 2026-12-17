@@ -29,7 +29,7 @@
                     <TextBlock Text="Đã nạp thành công! Tra cứu nhanh tính năng, phím lệnh và hướng dẫn sử dụng" FontSize="12" Foreground="#94A3B8" Margin="0,3,0,0"/>
                 </StackPanel>
                 <Border Grid.Column="2" Background="#1E293B" CornerRadius="4" Padding="8,4" VerticalAlignment="Center">
-                    <TextBlock Text="Phiên Bản v2.1.0" FontSize="11" FontWeight="Bold" Foreground="#38BDF8"/>
+                    <TextBlock Text="Phiên Bản v2.1.1" FontSize="11" FontWeight="Bold" Foreground="#38BDF8"/>
                 </Border>
             </Grid>
         </Border>
@@ -227,10 +227,17 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1" CornerRadius="6" Padding="12">
+                        <Border Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="🧹 TỰ ĐỘNG DỌN DẸP CACHE" FontWeight="Bold" Foreground="#166534"/>
                                 <TextBlock Text="Hệ thống tự động xóa sạch file ảnh ghép cũ khi zoom/pan và dọn sạch toàn bộ khi bạn đóng tab bản vẽ hoặc thoát CAD, tuyệt đối không gây nặng ổ C." TextWrapping="Wrap" Margin="0,4,0,0" Foreground="#14532D"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FAF5FF" BorderBrush="#E9D5FF" BorderThickness="1" CornerRadius="6" Padding="12">
+                            <StackPanel>
+                                <TextBlock Text="🆕 BẢN VÁ NÓNG v2.1.1 (CIVIL 3D &amp; RASTER DESIGN)" FontWeight="Bold" Foreground="#6B21A8"/>
+                                <TextBlock Text="Sửa triệt để lỗi hộp thoại &quot;Erasing Image: AVMAP_BG_DEF&quot; trên Civil 3D khi lăn chuột (zoom/pan) tải bản đồ nền; tái sử dụng tại chỗ AVMAP_BG_DEF và ngắt Reactor an toàn khi tắt nền (AVMAPOFF), dọn rác (AVCLEAN) hoặc lưu file (Ctrl+S)." TextWrapping="Wrap" Margin="0,4,0,0" Foreground="#581C87"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

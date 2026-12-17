@@ -707,11 +707,17 @@ namespace AVMap
                     if (extraCoverage.Count > 0)
                     {
                         RasterImage.EnableReactors(false);
-                        foreach (var extra in extraCoverage)
+                        try
                         {
-                            try { extra.Erase(true); } catch { }
+                            foreach (var extra in extraCoverage)
+                            {
+                                try { extra.Erase(true); } catch { }
+                            }
                         }
-                        RasterImage.EnableReactors(true);
+                        finally
+                        {
+                            RasterImage.EnableReactors(true);
+                        }
                     }
 
                     double cadWidth = widthMeters / unitScale;
@@ -808,22 +814,23 @@ namespace AVMap
                     ObjectId imgDictId = RasterImageDef.GetImageDictionary(db);
                     DBDictionary imgDict = imgDictId.IsNull ? null : (DBDictionary)tr.GetObject(imgDictId, OpenMode.ForWrite);
 
+                    var coverageIds = new System.Collections.Generic.List<ObjectId>();
+                    foreach (ObjectId id in btr)
+                    {
+                        if (id.IsValid && !id.IsErased)
+                        {
+                            Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                            if (ent is RasterImage && ent.Layer == CoverageLayer)
+                            {
+                                coverageIds.Add(id);
+                            }
+                        }
+                    }
+
                     RasterImage.EnableReactors(false);
                     try
                     {
-                        foreach (ObjectId id in btr)
-                        {
-                            if (id.IsValid && !id.IsErased)
-                            {
-                                Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
-                                if (ent is RasterImage && ent.Layer == CoverageLayer)
-                                {
-                                    ent.UpgradeOpen();
-                                    ent.Erase(true);
-                                }
-                            }
-                        }
-
+                        // Xóa RasterImageDef + imgDict.Remove TRƯỚC khi xóa RasterImage entity để tránh Civil 3D bật popup Detach
                         if (imgDict != null && imgDict.Contains("AVMap_SVV_DEF"))
                         {
                             ObjectId oldDefId = imgDict.GetAt("AVMap_SVV_DEF");
@@ -838,6 +845,16 @@ namespace AVMap
                                 catch { }
                             }
                             try { imgDict.Remove("AVMap_SVV_DEF"); } catch { }
+                        }
+
+                        foreach (ObjectId id in coverageIds)
+                        {
+                            try
+                            {
+                                Entity ent = tr.GetObject(id, OpenMode.ForWrite) as Entity;
+                                ent?.Erase(true);
+                            }
+                            catch { }
                         }
                     }
                     finally

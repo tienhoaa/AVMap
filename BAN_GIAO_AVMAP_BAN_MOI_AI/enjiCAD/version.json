@@ -1,13 +1,11 @@
 {
-  "version": "2.1.0",
-  "releaseDate": "2026-12-12",
-  "title": "AVMap v2.1.0 - Classic Menu Bar (AVMENU), Ảnh Vệ Tinh 4K/8K, Nắn Phối Cảnh VN-2000 & Chống Rác XREF",
+  "version": "2.1.1",
+  "releaseDate": "2026-12-17",
+  "title": "AVMap v2.1.1 - Vá nóng Civil 3D: Sửa triệt để popup Erasing Image (AVMAP_BG_DEF) khi lăn chuột",
   "changeLog": [
-    "Mới: Classic Menu Bar (AVMap) trên thanh menu ngang cho người dùng tắt Ribbon / AutoCAD Classic (tự động nhận diện RIBBONSTATE = 0 và hỗ trợ lệnh AVMENU / AVMENUBAR cho cả AutoCAD và enjiCAD 2026)",
-    "Ảnh vệ tinh siêu nét 4K/8K: Quét vùng bình đồ với 5 mức phân giải đích (Auto HD, 2K, 4K, 6K, 8K), mở rộng trần Zoom 21 và tự động lùi zoom cha HighQualityBicubic",
-    "Nắn phối cảnh 4 góc (Web Mercator -> VN-2000 phẳng) bằng Magick.NET (FilterType.Lanczos + DistortMethod.Perspective) và tự động xuất World File (.jgw/.pgw)",
-    "Hộ vệ chống rác XREF triệt để khi lưu file (PurgeForSave / AVCLEANXR) và tự động dọn sạch bộ đệm tạm (AVCLEAN)",
-    "Đồng bộ đầy đủ lệnh (AVSV, AVFIX, AVMENU) và bản cập nhật giao diện cho cả AutoCAD và enjiCAD 2026"
+    "Vá nóng Civil 3D / Raster Design: Sửa triệt để lỗi hộp thoại 'Erasing Image: All the entities have been erased for image: AVMAP_BG_DEF. Would you like to detach the image?' khi lăn chuột (zoom/pan) tải bản đồ nền",
+    "Tái sử dụng tại chỗ AVMAP_BG_DEF (loại trừ khỏi vòng lặp dọn key rác) và ngắt Reactor khi xóa RasterImageDef trước khi xóa thực thể ảnh trong AVMAPOFF / AVCLEAN / Ctrl+S",
+    "Đồng bộ cơ chế tái sử dụng RasterImage / AVMAP_BG_DEF và dọn dẹp AVMap_SVV_DEF an toàn cho cả AutoCAD, Civil 3D và enjiCAD 2026"
   ],
   "files_AutoCAD": [
     {
