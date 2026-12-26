@@ -56,6 +56,7 @@ namespace AVMap
         }
 
         private const string VersionCheckUrl = "https://raw.githubusercontent.com/tienhoaa/AVMap/main/version.json";
+        private const string UpdaterDownloadUrl = "https://raw.githubusercontent.com/tienhoaa/AVMap/main/BAN_GIAO_AVMAP_BAN_MOI_AI/AutoCAD/AVMapUpdater.exe";
         private static bool _hasNotifiedThisSession = false;
 
         public static async Task CheckUpdateAsync(bool isManualCheck = false)
@@ -314,8 +315,21 @@ namespace AVMap
 
                 if (!File.Exists(updaterExe))
                 {
+                    string localUpdaterDir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "AVMap");
+                    string fallbackExe = Path.Combine(localUpdaterDir, "AVMapUpdater.exe");
+
+                    if (TryDownloadUpdater(fallbackExe) || (File.Exists(fallbackExe) && new FileInfo(fallbackExe).Length > 1024))
+                    {
+                        updaterExe = fallbackExe;
+                    }
+                }
+
+                if (!File.Exists(updaterExe))
+                {
                     Forms.MessageBox.Show(
-                        "Không tìm thấy công cụ AVMapUpdater.exe trong thư mục cài đặt!\nVui lòng kiểm tra lại thư mục hoặc nạp bản đầy đủ.",
+                        "Không tìm thấy công cụ AVMapUpdater.exe và không thể tải tự động từ GitHub!\nVui lòng kiểm tra lại kết nối Internet hoặc nạp bản đầy đủ.",
                         "Lỗi Cập Nhật",
                         Forms.MessageBoxButtons.OK,
                         Forms.MessageBoxIcon.Error);
@@ -346,6 +360,43 @@ namespace AVMap
                     Forms.MessageBoxButtons.OK,
                     Forms.MessageBoxIcon.Error);
             }
+        }
+
+        private static bool TryDownloadUpdater(string destPath)
+        {
+            try
+            {
+                try
+                {
+                    System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+                }
+                catch { }
+
+                string destDir = Path.GetDirectoryName(destPath);
+                if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
+
+                byte[] bytes = Task.Run(async () =>
+                {
+                    using (HttpClient client = new HttpClient())
+                    {
+                        client.Timeout = TimeSpan.FromSeconds(25);
+                        client.DefaultRequestHeaders.Add("User-Agent", "AVMap-Client");
+                        string url = $"{UpdaterDownloadUrl}?t={DateTime.UtcNow.Ticks}";
+                        return await client.GetByteArrayAsync(url).ConfigureAwait(false);
+                    }
+                }).GetAwaiter().GetResult();
+
+                if (bytes != null && bytes.Length > 1024)
+                {
+                    string tempPath = destPath + ".tmp";
+                    File.WriteAllBytes(tempPath, bytes);
+                    if (File.Exists(destPath)) File.Delete(destPath);
+                    File.Move(tempPath, destPath);
+                    return true;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static Type FindCadAppType()

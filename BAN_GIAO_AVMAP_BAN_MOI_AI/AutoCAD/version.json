@@ -1,12 +1,12 @@
 {
-  "version": "2.1.3",
+  "version": "2.1.4",
   "releaseDate": "2026-12-26",
-  "title": "AVMap v2.1.3 - Thanh tiến trình thực tế 0% → 100% & đếm số mảnh tile AVCAPTUREBOX",
+  "title": "AVMap v2.1.4 - Sửa lỗi thiếu AVMapUpdater.exe trong gói .bundle & tự động tải Updater khi cập nhật",
   "changeLog": [
-    "Nâng cấp Quét Vùng Bình Đồ (AVCAPTUREBOX) cho cả AutoCAD & enjiCAD: thanh tiến trình báo % thực tế liên tục 0% → 100% theo từng giai đoạn (tải tile, ghép ảnh, nắn phẳng VN-2000, xuất file & chèn bản vẽ) kèm bộ đếm số mảnh tile đã tải",
-    "Bao gồm các cải tiến gần nhất: nắn phẳng 4 góc VN-2000 thuần C# Projective Homography 3x3 + Catmull-Rom Bicubic không cần Magick.NET (chạy độc lập 1 file DLL sau AVUPDATE)",
-    "Hỗ trợ Classic Menu Bar (lệnh AVMENU / AVMENUBAR) cho AutoCAD & enjiCAD khi tắt Ribbon",
-    "Sửa triệt để popup cảnh báo Erasing Image (AVMAP_BG_DEF) trên Civil 3D và gia cố UpdateService (TLS 1.2 + timeout 10s)"
+    "Sửa triệt để lỗi 'Không tìm thấy công cụ AVMapUpdater.exe' khi CAD tự nạp từ thư mục .bundle\\Contents\\",
+    "Cập nhật 1_BAT_KHOI_DONG_CUNG_AUTOCAD.bat & 1_BAT_KHOI_DONG_CUNG_ENJICAD.bat: dọn sạch bản cũ và copy đầy đủ AVMapUpdater.exe, version.json, DLL & runtimes vào .bundle\\Contents\\",
+    "Cập nhật AutoloadService.cs: bổ sung AVMapUpdater.exe vào danh sách file tự động sao chép cho cả AutoCAD và enjiCAD/Gstarsoft",
+    "Gia cố UpdateService.cs: tự động tải AVMapUpdater.exe từ GitHub về %LocalAppData%\\AVMap\\ nếu máy thiếu file cục bộ trước khi chạy cập nhật"
   ],
   "files_AutoCAD": [
     {

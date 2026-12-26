@@ -188,7 +188,8 @@ namespace AVMap
                     "Magick.NET-Q8-x64.dll",
                     "Magick.Native-Q8-x64.dll",
                     "WebView2Loader.dll",
-                    "version.json"
+                    "version.json",
+                    "AVMapUpdater.exe"
                 };
 
                 foreach (var file in filesToCopy)
@@ -210,7 +211,7 @@ namespace AVMap
                 string desc = IsEnjiCad ? "AVMap - Ban Do Nen &amp; GIS enjiCAD" : "AVMap - Ban Do Nen &amp; GIS AutoCAD";
                 string xmlContent = $@"<?xml version=""1.0"" encoding=""utf-8""?>
 <ApplicationPackage SchemaVersion=""1.0""
-                    AppVersion=""1.4.0""
+                    AppVersion=""2.1.4""
                     Author=""AVMap Team""
                     ProductCode=""{{0F72D04A-D8A8-4F11-8BD4-73891461A639}}""
                     Name=""AVMap""
