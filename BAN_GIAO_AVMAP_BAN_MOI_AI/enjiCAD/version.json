@@ -3,6 +3,8 @@
   "releaseDate": "2026-12-26",
   "title": "AVMap v2.1.4 - Sửa lỗi thiếu AVMapUpdater.exe trong gói .bundle & tự động tải Updater khi cập nhật",
   "changeLog": [
+    "⚠️ LƯU Ý CHO MÁY BÁO THIẾU AVMapUpdater.exe: Hãy tắt CAD, tải file zip v2.1.4 tại https://github.com/tienhoaa/AVMap/releases/tag/v2.1.4 và chạy lại file 1_BAT_KHOI_DONG_CUNG_AUTOCAD.bat (hoặc ...ENJICAD.bat) 1 lần duy nhất!",
+    "✅ Sau khi lên v2.1.4, AVMap sẽ tự động tải AVMapUpdater.exe nếu thiếu — từ bản sau bấm Cập Nhật trong CAD sẽ tự chạy 100%!",
     "Sửa triệt để lỗi 'Không tìm thấy công cụ AVMapUpdater.exe' khi CAD tự nạp từ thư mục .bundle\\Contents\\",
     "Cập nhật 1_BAT_KHOI_DONG_CUNG_AUTOCAD.bat & 1_BAT_KHOI_DONG_CUNG_ENJICAD.bat: dọn sạch bản cũ và copy đầy đủ AVMapUpdater.exe, version.json, DLL & runtimes vào .bundle\\Contents\\",
     "Cập nhật AutoloadService.cs: bổ sung AVMapUpdater.exe vào danh sách file tự động sao chép cho cả AutoCAD và enjiCAD/Gstarsoft",
