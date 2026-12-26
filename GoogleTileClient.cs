@@ -7,8 +7,8 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
-using ImageMagick;
 
 namespace AVMap
 {
@@ -636,8 +636,9 @@ namespace AVMap
         }
 
         /// <summary>
-        /// Nắn phối cảnh 4 góc từ ảnh Web Mercator ghép sang hình chữ nhật phẳng VN-2000 với bộ lọc sắc nét Lanczos (Magick.NET).
-        /// Có cơ chế fallback an toàn bằng GDI+ HighQualityBicubic nếu Magick.NET gặp lỗi môi trường.
+        /// Nắn phối cảnh 4 góc từ ảnh Web Mercator ghép sang hình chữ nhật phẳng VN-2000 bằng thuật toán
+        /// Projective Homography 3x3 thuần C# + nội suy sắc nét Catmull-Rom Bicubic đa luồng trên LockBits.
+        /// Không phụ thuộc thư viện ngoài (chạy độc lập 100% chỉ với 1 file DLL).
         /// </summary>
         public static bool WarpMercatorToFlatVN2000(
             string stitchedImagePath,
@@ -663,81 +664,278 @@ namespace AVMap
 
             try
             {
-                double[] controlPoints = new double[]
-                {
-                    nwSrcX, nwSrcY, 0.0, 0.0,
-                    neSrcX, neSrcY, outWidth, 0.0,
-                    seSrcX, seSrcY, outWidth, outHeight,
-                    swSrcX, swSrcY, 0.0, outHeight
-                };
+                double[] dstX = new[] { 0.0, (double)outWidth, (double)outWidth, 0.0 };
+                double[] dstY = new[] { 0.0, 0.0, (double)outHeight, (double)outHeight };
+                double[] srcX = new[] { nwSrcX, neSrcX, seSrcX, swSrcX };
+                double[] srcY = new[] { nwSrcY, neSrcY, seSrcY, swSrcY };
 
-                using (var img = new MagickImage(stitchedImagePath))
-                {
-                    img.FilterType = FilterType.Lanczos;
-                    img.VirtualPixelMethod = VirtualPixelMethod.Edge;
+                double[] h = ComputeProjectiveHomography(dstX, dstY, srcX, srcY);
+                if (h == null) return false;
 
-                    var settings = new DistortSettings(DistortMethod.Perspective)
+                int srcW, srcH, srcStride;
+                byte[] srcBytes;
+
+                using (var srcBmp = new Bitmap(stitchedImagePath))
+                {
+                    srcW = srcBmp.Width;
+                    srcH = srcBmp.Height;
+                    if (srcW <= 0 || srcH <= 0) return false;
+
+                    var srcRect = new Rectangle(0, 0, srcW, srcH);
+                    BitmapData srcData = srcBmp.LockBits(srcRect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    try
                     {
-                        Viewport = new MagickGeometry(0, 0, (uint)outWidth, (uint)outHeight)
-                    };
-                    img.Distort(settings, controlPoints);
-                    img.ResetPage();
+                        srcStride = Math.Abs(srcData.Stride);
+                        srcBytes = new byte[srcStride * srcH];
+                        Marshal.Copy(srcData.Scan0, srcBytes, 0, srcBytes.Length);
+                    }
+                    finally
+                    {
+                        srcBmp.UnlockBits(srcData);
+                    }
+                }
+
+                double h0 = h[0], h1 = h[1], h2 = h[2];
+                double h3 = h[3], h4 = h[4], h5 = h[5];
+                double h6 = h[6], h7 = h[7];
+                int maxSrcX = srcW - 1;
+                int maxSrcY = srcH - 1;
+
+                using (var outBmp = new Bitmap(outWidth, outHeight, PixelFormat.Format32bppArgb))
+                {
+                    var dstRect = new Rectangle(0, 0, outWidth, outHeight);
+                    BitmapData dstData = outBmp.LockBits(dstRect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                    try
+                    {
+                        int dstStride = Math.Abs(dstData.Stride);
+                        byte[] dstBytes = new byte[dstStride * outHeight];
+
+                        Parallel.For(0, outHeight, y =>
+                        {
+                            double v = y + 0.5;
+                            double rowX = h1 * v + h2;
+                            double rowY = h4 * v + h5;
+                            double rowW = h7 * v + 1.0;
+                            int dstRowOffset = y * dstStride;
+
+                            for (int x = 0; x < outWidth; x++)
+                            {
+                                double u = x + 0.5;
+                                double denom = h6 * u + rowW;
+                                if (Math.Abs(denom) < 1e-12) continue;
+
+                                double invDenom = 1.0 / denom;
+                                double sx = (h0 * u + rowX) * invDenom - 0.5;
+                                double sy = (h3 * u + rowY) * invDenom - 0.5;
+
+                                if (sx < 0.0) sx = 0.0;
+                                else if (sx > maxSrcX) sx = maxSrcX;
+                                if (sy < 0.0) sy = 0.0;
+                                else if (sy > maxSrcY) sy = maxSrcY;
+
+                                int ix = (int)Math.Floor(sx);
+                                int iy = (int)Math.Floor(sy);
+                                double fx = sx - ix;
+                                double fy = sy - iy;
+
+                                // Catmull-Rom Bicubic weights (a = -0.5)
+                                double wx0 = fx * ((-0.5 * fx + 1.0) * fx - 0.5);
+                                double wx1 = fx * fx * (1.5 * fx - 2.5) + 1.0;
+                                double wx2 = fx * ((-1.5 * fx + 2.0) * fx + 0.5);
+                                double wx3 = fx * fx * (0.5 * fx - 0.5);
+
+                                double wy0 = fy * ((-0.5 * fy + 1.0) * fy - 0.5);
+                                double wy1 = fy * fy * (1.5 * fy - 2.5) + 1.0;
+                                double wy2 = fy * ((-1.5 * fy + 2.0) * fy + 0.5);
+                                double wy3 = fy * fy * (0.5 * fy - 0.5);
+
+                                int cx0 = ClampInt(ix - 1, 0, maxSrcX) * 4;
+                                int cx1 = ClampInt(ix, 0, maxSrcX) * 4;
+                                int cx2 = ClampInt(ix + 1, 0, maxSrcX) * 4;
+                                int cx3 = ClampInt(ix + 2, 0, maxSrcX) * 4;
+
+                                int ry0 = ClampInt(iy - 1, 0, maxSrcY) * srcStride;
+                                int ry1 = ClampInt(iy, 0, maxSrcY) * srcStride;
+                                int ry2 = ClampInt(iy + 1, 0, maxSrcY) * srcStride;
+                                int ry3 = ClampInt(iy + 2, 0, maxSrcY) * srcStride;
+
+                                double sumB = 0.0, sumG = 0.0, sumR = 0.0, sumA = 0.0;
+
+                                AccumulateCatmullRomRow(srcBytes, ry0, cx0, cx1, cx2, cx3, wx0, wx1, wx2, wx3, wy0, ref sumB, ref sumG, ref sumR, ref sumA);
+                                AccumulateCatmullRomRow(srcBytes, ry1, cx0, cx1, cx2, cx3, wx0, wx1, wx2, wx3, wy1, ref sumB, ref sumG, ref sumR, ref sumA);
+                                AccumulateCatmullRomRow(srcBytes, ry2, cx0, cx1, cx2, cx3, wx0, wx1, wx2, wx3, wy2, ref sumB, ref sumG, ref sumR, ref sumA);
+                                AccumulateCatmullRomRow(srcBytes, ry3, cx0, cx1, cx2, cx3, wx0, wx1, wx2, wx3, wy3, ref sumB, ref sumG, ref sumR, ref sumA);
+
+                                int dstIdx = dstRowOffset + x * 4;
+                                dstBytes[dstIdx] = ClampToByte(sumB);
+                                dstBytes[dstIdx + 1] = ClampToByte(sumG);
+                                dstBytes[dstIdx + 2] = ClampToByte(sumR);
+                                dstBytes[dstIdx + 3] = ClampToByte(sumA);
+                            }
+                        });
+
+                        Marshal.Copy(dstBytes, 0, dstData.Scan0, dstBytes.Length);
+                    }
+                    finally
+                    {
+                        outBmp.UnlockBits(dstData);
+                    }
 
                     if (saveAsJpeg)
                     {
-                        img.Format = MagickFormat.Jpg;
-                        img.Quality = 95;
+                        ImageCodecInfo jpgEncoder = null;
+                        foreach (var codec in ImageCodecInfo.GetImageEncoders())
+                        {
+                            if (codec.FormatID == ImageFormat.Jpeg.Guid) { jpgEncoder = codec; break; }
+                        }
+                        if (jpgEncoder != null)
+                        {
+                            using (var ep = new EncoderParameters(1))
+                            {
+                                ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 95L);
+                                outBmp.Save(outputImagePath, jpgEncoder, ep);
+                            }
+                        }
+                        else
+                        {
+                            outBmp.Save(outputImagePath, ImageFormat.Jpeg);
+                        }
                     }
                     else
                     {
-                        img.Format = MagickFormat.Png;
+                        outBmp.Save(outputImagePath, ImageFormat.Png);
                     }
-
-                    img.Write(outputImagePath);
                 }
 
                 return File.Exists(outputImagePath);
             }
             catch
             {
-                // Fallback an toàn bằng GDI+ nếu Magick.NET chưa sẵn sàng ở máy trạm
-                try
+                return false;
+            }
+        }
+
+        private static void AccumulateCatmullRomRow(
+            byte[] srcBytes,
+            int rowOffset,
+            int cx0, int cx1, int cx2, int cx3,
+            double wx0, double wx1, double wx2, double wx3,
+            double wy,
+            ref double sumB, ref double sumG, ref double sumR, ref double sumA)
+        {
+            int p0 = rowOffset + cx0;
+            int p1 = rowOffset + cx1;
+            int p2 = rowOffset + cx2;
+            int p3 = rowOffset + cx3;
+
+            double b = srcBytes[p0] * wx0 + srcBytes[p1] * wx1 + srcBytes[p2] * wx2 + srcBytes[p3] * wx3;
+            double g = srcBytes[p0 + 1] * wx0 + srcBytes[p1 + 1] * wx1 + srcBytes[p2 + 1] * wx2 + srcBytes[p3 + 1] * wx3;
+            double r = srcBytes[p0 + 2] * wx0 + srcBytes[p1 + 2] * wx1 + srcBytes[p2 + 2] * wx2 + srcBytes[p3 + 2] * wx3;
+            double a = srcBytes[p0 + 3] * wx0 + srcBytes[p1 + 3] * wx1 + srcBytes[p2 + 3] * wx2 + srcBytes[p3 + 3] * wx3;
+
+            sumB += b * wy;
+            sumG += g * wy;
+            sumR += r * wy;
+            sumA += a * wy;
+        }
+
+        private static int ClampInt(int value, int min, int max)
+        {
+            if (value < min) return min;
+            if (value > max) return max;
+            return value;
+        }
+
+        private static byte ClampToByte(double value)
+        {
+            int v = (int)Math.Round(value);
+            if (v < 0) return 0;
+            if (v > 255) return 255;
+            return (byte)v;
+        }
+
+        /// <summary>
+        /// Giải hệ phương trình tuyến tính 8x8 bằng phương pháp khử Gauss có chọn phần tử trục (Partial Pivoting)
+        /// để tìm ma trận biến đổi phối cảnh 3x3 (h0..h7, h8 = 1).
+        /// </summary>
+        private static double[] ComputeProjectiveHomography(double[] dstX, double[] dstY, double[] srcX, double[] srcY)
+        {
+            double[,] a = new double[8, 9];
+            for (int i = 0; i < 4; i++)
+            {
+                double u = dstX[i];
+                double v = dstY[i];
+                double x = srcX[i];
+                double y = srcY[i];
+
+                int r1 = i * 2;
+                a[r1, 0] = u;
+                a[r1, 1] = v;
+                a[r1, 2] = 1.0;
+                a[r1, 6] = -u * x;
+                a[r1, 7] = -v * x;
+                a[r1, 8] = x;
+
+                int r2 = r1 + 1;
+                a[r2, 3] = u;
+                a[r2, 4] = v;
+                a[r2, 5] = 1.0;
+                a[r2, 6] = -u * y;
+                a[r2, 7] = -v * y;
+                a[r2, 8] = y;
+            }
+
+            for (int col = 0; col < 8; col++)
+            {
+                int pivotRow = col;
+                double maxAbs = Math.Abs(a[col, col]);
+                for (int row = col + 1; row < 8; row++)
                 {
-                    using (var srcBmp = new Bitmap(stitchedImagePath))
+                    double val = Math.Abs(a[row, col]);
+                    if (val > maxAbs)
                     {
-                        double minX = Math.Max(0, Math.Min(Math.Min(nwSrcX, swSrcX), Math.Min(neSrcX, seSrcX)));
-                        double maxX = Math.Min(srcBmp.Width, Math.Max(Math.Max(nwSrcX, swSrcX), Math.Max(neSrcX, seSrcX)));
-                        double minY = Math.Max(0, Math.Min(Math.Min(nwSrcY, neSrcY), Math.Min(swSrcY, seSrcY)));
-                        double maxY = Math.Min(srcBmp.Height, Math.Max(Math.Max(nwSrcY, neSrcY), Math.Max(swSrcY, seSrcY)));
-
-                        float cropW = (float)Math.Max(1.0, maxX - minX);
-                        float cropH = (float)Math.Max(1.0, maxY - minY);
-
-                        using (var outBmp = new Bitmap(outWidth, outHeight, PixelFormat.Format24bppRgb))
-                        using (var g = Graphics.FromImage(outBmp))
-                        {
-                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                            g.CompositingQuality = CompositingQuality.HighQuality;
-                            g.SmoothingMode = SmoothingMode.HighQuality;
-
-                            g.DrawImage(
-                                srcBmp,
-                                new RectangleF(0, 0, outWidth, outHeight),
-                                new RectangleF((float)minX, (float)minY, cropW, cropH),
-                                GraphicsUnit.Pixel);
-
-                            SaveTileBitmapToCache(outBmp, outputImagePath, saveAsJpeg ? "jpg" : "png");
-                        }
+                        maxAbs = val;
+                        pivotRow = row;
                     }
-
-                    return File.Exists(outputImagePath);
                 }
-                catch
+
+                if (maxAbs < 1e-12) return null;
+
+                if (pivotRow != col)
                 {
-                    return false;
+                    for (int k = col; k < 9; k++)
+                    {
+                        double tmp = a[col, k];
+                        a[col, k] = a[pivotRow, k];
+                        a[pivotRow, k] = tmp;
+                    }
+                }
+
+                double pivot = a[col, col];
+                for (int row = col + 1; row < 8; row++)
+                {
+                    double factor = a[row, col] / pivot;
+                    if (factor == 0.0) continue;
+                    a[row, col] = 0.0;
+                    for (int k = col + 1; k < 9; k++)
+                    {
+                        a[row, k] -= factor * a[col, k];
+                    }
                 }
             }
+
+            double[] h = new double[8];
+            for (int row = 7; row >= 0; row--)
+            {
+                double sum = a[row, 8];
+                for (int k = row + 1; k < 8; k++)
+                {
+                    sum -= a[row, k] * h[k];
+                }
+                h[row] = sum / a[row, row];
+            }
+
+            return h;
         }
 
         /// <summary>
@@ -758,20 +956,11 @@ namespace AVMap
 
                 if (imgWidth <= 0 || imgHeight <= 0)
                 {
-                    try
+                    using (var fs = new FileStream(imagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    using (var img = Image.FromStream(fs, false, false))
                     {
-                        var info = new MagickImageInfo(imagePath);
-                        imgWidth = (int)info.Width;
-                        imgHeight = (int)info.Height;
-                    }
-                    catch
-                    {
-                        using (var fs = new FileStream(imagePath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                        using (var img = Image.FromStream(fs, false, false))
-                        {
-                            imgWidth = img.Width;
-                            imgHeight = img.Height;
-                        }
+                        imgWidth = img.Width;
+                        imgHeight = img.Height;
                     }
                 }
 

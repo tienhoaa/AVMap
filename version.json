@@ -1,11 +1,12 @@
 {
-  "version": "2.1.1",
-  "releaseDate": "2026-12-17",
-  "title": "AVMap v2.1.1 - Vá nóng Civil 3D: Sửa triệt để popup Erasing Image (AVMAP_BG_DEF) khi lăn chuột",
+  "version": "2.1.2",
+  "releaseDate": "2026-12-26",
+  "title": "AVMap v2.1.2 - Vá nóng AVCAPTUREBOX: Loại bỏ hoàn toàn Magick.NET khi quét bình đồ 4K/8K",
   "changeLog": [
-    "Vá nóng Civil 3D / Raster Design: Sửa triệt để lỗi hộp thoại 'Erasing Image: All the entities have been erased for image: AVMAP_BG_DEF. Would you like to detach the image?' khi lăn chuột (zoom/pan) tải bản đồ nền",
-    "Tái sử dụng tại chỗ AVMAP_BG_DEF (loại trừ khỏi vòng lặp dọn key rác) và ngắt Reactor khi xóa RasterImageDef trước khi xóa thực thể ảnh trong AVMAPOFF / AVCLEAN / Ctrl+S",
-    "Đồng bộ cơ chế tái sử dụng RasterImage / AVMAP_BG_DEF và dọn dẹp AVMap_SVV_DEF an toàn cho cả AutoCAD, Civil 3D và enjiCAD 2026"
+    "Vá nóng Quét Vùng Bình Đồ (AVCAPTUREBOX): Loại bỏ hoàn toàn tham chiếu Magick.NET khỏi GoogleTileClient.WarpMercatorToFlatVN2000 và WriteWorldFile",
+    "Thay thế bằng thuật toán nắn phối cảnh 4 góc Projective Homography 3x3 thuần C# + nội suy sắc nét Catmull-Rom Bicubic đa luồng trên Bitmap.LockBits — AVMap_AutoCAD.dll chạy độc lập 100% chỉ với 1 file DLL sau AVUPDATE",
+    "Cô lập chuyển đổi JPEG 2000 (.jp2) trong OrthoImageService bằng [MethodImpl(NoInlining)] để chèn ảnh .tif/.jpg/.png không đòi nạp Magick.NET.Core.dll",
+    "Gia cố UpdateService: bật TLS 1.2 và tăng HTTP timeout kiểm tra cập nhật từ 4s lên 10s"
   ],
   "files_AutoCAD": [
     {

@@ -6,7 +6,7 @@
   "compilationOptions": {},
   "targets": {
     ".NETCoreApp,Version=v8.0": {
-      "AVMap_enjiCAD/1.0.0": {
+      "AVMap_enjiCAD/2.1.2": {
         "dependencies": {
           "Magick.NET-Q8-x64": "15.0.0",
           "Microsoft.Web.WebView2": "1.0.2903.40",
@@ -109,7 +109,7 @@
     }
   },
   "libraries": {
-    "AVMap_enjiCAD/1.0.0": {
+    "AVMap_enjiCAD/2.1.2": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

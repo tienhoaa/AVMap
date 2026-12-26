@@ -80,12 +80,7 @@ namespace AVMap.Enji
                     string convertedFile = Path.Combine(convertedDir, Path.GetFileNameWithoutExtension(imagePath) + ".tif");
                     if (!File.Exists(convertedFile) || File.GetLastWriteTimeUtc(imagePath) > File.GetLastWriteTimeUtc(convertedFile))
                     {
-                        using (var magickImg = new ImageMagick.MagickImage(imagePath))
-                        {
-                            magickImg.Format = ImageMagick.MagickFormat.Tif;
-                            magickImg.Settings.Compression = ImageMagick.CompressionMethod.LZW;
-                            magickImg.Write(convertedFile);
-                        }
+                        ConvertJp2ToTiffWithMagick(imagePath, convertedFile);
                     }
                     actualImagePath = convertedFile;
                 }
@@ -246,13 +241,7 @@ namespace AVMap.Enji
                 string ext = Path.GetExtension(imagePath).ToLower();
                 if (ext == ".jp2" || ext == ".j2k" || ext == ".j2c")
                 {
-                    try
-                    {
-                        var info = new ImageMagick.MagickImageInfo(imagePath);
-                        imgW = (int)info.Width;
-                        imgH = (int)info.Height;
-                    }
-                    catch { }
+                    TryGetImageDimensionsWithMagick(imagePath, out imgW, out imgH);
                 }
 
                 if (imgW == 0 || imgH == 0)
@@ -268,13 +257,7 @@ namespace AVMap.Enji
                     }
                     catch
                     {
-                        try
-                        {
-                            var info = new ImageMagick.MagickImageInfo(imagePath);
-                            imgW = (int)info.Width;
-                            imgH = (int)info.Height;
-                        }
-                        catch { }
+                        TryGetImageDimensionsWithMagick(imagePath, out imgW, out imgH);
                     }
                 }
 
@@ -397,6 +380,31 @@ namespace AVMap.Enji
             byte[] b = r.ReadBytes(4);
             if (!le) Array.Reverse(b);
             return BitConverter.ToUInt32(b, 0);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void ConvertJp2ToTiffWithMagick(string imagePath, string convertedFile)
+        {
+            using (var magickImg = new ImageMagick.MagickImage(imagePath))
+            {
+                magickImg.Format = ImageMagick.MagickFormat.Tif;
+                magickImg.Settings.Compression = ImageMagick.CompressionMethod.LZW;
+                magickImg.Write(convertedFile);
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void TryGetImageDimensionsWithMagick(string imagePath, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            try
+            {
+                var info = new ImageMagick.MagickImageInfo(imagePath);
+                width = (int)info.Width;
+                height = (int)info.Height;
+            }
+            catch { }
         }
 
         private static double ReadDouble(BinaryReader r, bool le)

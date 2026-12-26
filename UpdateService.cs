@@ -65,9 +65,15 @@ namespace AVMap
                 string json = null;
                 try
                 {
+                    try
+                    {
+                        System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+                    }
+                    catch { }
+
                     using (HttpClient client = new HttpClient())
                     {
-                        client.Timeout = TimeSpan.FromSeconds(4);
+                        client.Timeout = TimeSpan.FromSeconds(10);
                         client.DefaultRequestHeaders.Add("User-Agent", "AVMap-Client");
                         // Thêm timestamp để chống bộ nhớ đệm (cache) của GitHub CDN
                         string checkUrl = $"{VersionCheckUrl}?t={DateTime.UtcNow.Ticks}";
