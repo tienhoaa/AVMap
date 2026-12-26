@@ -101,7 +101,7 @@
                         </Grid>
 
                         <Border Background="#F0F9FF" BorderBrush="#BAE6FD" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,2,0,0">
-                            <TextBlock x:Name="txtEstimatedOutput" Text="Dự kiến xuất: Chưa chọn vùng | Nắn phẳng 4 góc VN-2000 (Lanczos)" FontSize="11.5" Foreground="#0369A1" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="txtEstimatedOutput" Text="Dự kiến xuất: Chưa chọn vùng | Nắn phẳng 4 góc VN-2000" FontSize="11.5" Foreground="#0369A1" FontWeight="SemiBold" TextWrapping="Wrap"/>
                         </Border>
                     </StackPanel>
                 </GroupBox>
@@ -137,7 +137,14 @@
 
             <!-- Progress Bar & Status -->
             <StackPanel Grid.Row="0" Margin="0,0,0,8">
-                <ProgressBar x:Name="pbProgress" Height="8" IsIndeterminate="False" Visibility="Collapsed" Margin="0,0,0,4"/>
+                <Grid x:Name="pnlProgress" Visibility="Collapsed" Margin="0,0,0,5">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="48"/>
+                    </Grid.ColumnDefinitions>
+                    <ProgressBar x:Name="pbProgress" Grid.Column="0" Height="10" Minimum="0" Maximum="100" Value="0" IsIndeterminate="False" VerticalAlignment="Center" Foreground="#0284C7" Background="#E2E8F0"/>
+                    <TextBlock x:Name="txtProgressPercent" Grid.Column="1" Text="0%" FontSize="12" FontWeight="Bold" Foreground="#0369A1" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
                 <TextBlock x:Name="txtStatus" Text="Sẵn sàng quét vùng bình đồ..." FontSize="12" Foreground="#64748B"/>
             </StackPanel>
 

@@ -196,7 +196,7 @@ namespace AVMap.Enji
 
             InsertPermanentRasterImage(doc, result.ImagePath, result.OriginX, result.OriginY, result.WidthMeters, result.HeightMeters);
 
-            ed.WriteMessage($"\n[AVMap enjiCAD] ✔ HOÀN TẤT BÌNH ĐỒ VỊ TRÍ ({result.PixelWidth}x{result.PixelHeight} px, Zoom {result.ZoomLevel}, Lanczos 4 góc)!");
+            ed.WriteMessage($"\n[AVMap enjiCAD] ✔ HOÀN TẤT BÌNH ĐỒ VỊ TRÍ ({result.PixelWidth}x{result.PixelHeight} px, Zoom {result.ZoomLevel}, Nắn phẳng 4 góc VN-2000)!");
             ed.WriteMessage($"\n• Tọa độ gốc Tây Nam: X={result.OriginX:F2}, Y={result.OriginY:F2}");
             ed.WriteMessage($"\n• Kích thước: Rộng {result.PhysicalWidthMeters:F1}m x Cao {result.PhysicalHeightMeters:F1}m");
             ed.WriteMessage($"\n• File ảnh đã lưu tại: {result.ImagePath}");
@@ -278,7 +278,8 @@ namespace AVMap.Enji
         public static CaptureResult ProcessCaptureArea(
             double minX, double maxX, double minY, double maxY,
             ProvinceCrs crs, string mapType, int targetPixels,
-            string saveDir, bool exportWorldFile, string filePrefix = "BinhDo_VN2000")
+            string saveDir, bool exportWorldFile, string filePrefix = "BinhDo_VN2000",
+            Action<int, string> onProgress = null)
         {
             if (crs == null) return null;
             if (string.IsNullOrEmpty(mapType) || mapType.Contains("svv")) mapType = "y";
@@ -317,7 +318,35 @@ namespace AVMap.Enji
 
             ComputeTileBoundsFor4Corners(ptSW, ptSE, ptNE, ptNW, ref zoom, out int minTX, out int maxTX, out int minTY, out int maxTY);
 
-            string stitchedTemp = GoogleTileClient.StitchTilesToFileAsync(minTX, maxTX, minTY, maxTY, zoom, mapType).GetAwaiter().GetResult();
+            int totalTiles = (maxTX - minTX + 1) * (maxTY - minTY + 1);
+            onProgress?.Invoke(0, $"Đang tải mảnh bản đồ... 0% (0/{totalTiles} mảnh)");
+
+            int lastTilePct = -1;
+            object tileProgressLock = new object();
+
+            string stitchedTemp = GoogleTileClient.StitchTilesToFileAsync(
+                minTX, maxTX, minTY, maxTY, zoom, mapType,
+                (done, total) =>
+                {
+                    if (onProgress == null) return;
+                    int pct = total > 0 ? Math.Min(80, (int)Math.Round(done * 80.0 / total)) : 80;
+                    bool shouldReport = false;
+                    lock (tileProgressLock)
+                    {
+                        if (done == total || total <= 100 || pct > lastTilePct)
+                        {
+                            lastTilePct = pct;
+                            shouldReport = true;
+                        }
+                    }
+                    if (shouldReport)
+                    {
+                        onProgress.Invoke(pct, $"Đang tải mảnh bản đồ... {pct}% ({done}/{total} mảnh)");
+                    }
+                },
+                () => onProgress?.Invoke(82, "Đang ghép ảnh gốc... 82%")
+            ).GetAwaiter().GetResult();
+
             if (string.IsNullOrEmpty(stitchedTemp) || !File.Exists(stitchedTemp))
             {
                 return null;
@@ -339,6 +368,8 @@ namespace AVMap.Enji
                 string outExt = usePng ? ".png" : ".jpg";
                 string finalImgPath = Path.Combine(saveDir, $"{filePrefix}_{DateTime.Now:yyyyMMdd_HHmmss}{outExt}");
 
+                onProgress?.Invoke(84, "Đang nắn phẳng 4 góc VN-2000... 84%");
+
                 bool warped = GoogleTileClient.WarpMercatorToFlatVN2000(
                     stitchedTemp,
                     finalImgPath,
@@ -347,7 +378,13 @@ namespace AVMap.Enji
                     pxSE.px - offsetX, pxSE.py - offsetY,
                     pxSW.px - offsetX, pxSW.py - offsetY,
                     outWidth,
-                    outHeight);
+                    outHeight,
+                    warpPct =>
+                    {
+                        if (onProgress == null) return;
+                        int pct = Math.Min(97, 84 + (int)Math.Round(warpPct * 13.0 / 100.0));
+                        onProgress.Invoke(pct, $"Đang nắn phẳng 4 góc VN-2000... {pct}%");
+                    });
 
                 if (!warped || !File.Exists(finalImgPath))
                 {
@@ -357,7 +394,12 @@ namespace AVMap.Enji
                 string worldFilePath = null;
                 if (exportWorldFile)
                 {
+                    onProgress?.Invoke(98, "Đang xuất file tọa độ World File... 98%");
                     worldFilePath = GoogleTileClient.WriteWorldFile(finalImgPath, minX_m, maxY_m, widthMeters, heightMeters, outWidth, outHeight);
+                }
+                else
+                {
+                    onProgress?.Invoke(98, "Đang hoàn tất dữ liệu ảnh... 98%");
                 }
 
                 return new CaptureResult

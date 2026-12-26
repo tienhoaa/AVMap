@@ -80,7 +80,7 @@ namespace AVMap.Enji
             if (txtEstimatedOutput == null) return;
             if (!hasArea || (maxX - minX < 5) || (maxY - minY < 5))
             {
-                txtEstimatedOutput.Text = "Dự kiến xuất: Chưa chọn vùng | Nắn phẳng 4 góc VN-2000 (Lanczos + World File)";
+                txtEstimatedOutput.Text = "Dự kiến xuất: Chưa chọn vùng | Nắn phẳng 4 góc VN-2000 (+ World File)";
                 return;
             }
 
@@ -89,7 +89,7 @@ namespace AVMap.Enji
                 int targetPx = GetSelectedTargetPixels();
                 string mapType = GetSelectedMapType();
                 var est = CaptureService.EstimateCaptureOutput(minX, maxX, minY, maxY, crs, mapType, targetPx);
-                txtEstimatedOutput.Text = $"Dự kiến xuất: {est.pixelWidth} × {est.pixelHeight} px • Zoom {est.zoom} ({est.tileCount} mảnh tile) • Nắn phẳng 4 góc VN-2000 (Lanczos)";
+                txtEstimatedOutput.Text = $"Dự kiến xuất: {est.pixelWidth} × {est.pixelHeight} px • Zoom {est.zoom} ({est.tileCount} mảnh tile) • Nắn phẳng 4 góc VN-2000";
             }
             catch { }
         }
@@ -235,32 +235,63 @@ namespace AVMap.Enji
             bool doExportWorld = chkExportWorldFile.IsChecked == true;
 
             btnExecute.IsEnabled = false;
-            pbProgress.Visibility = System.Windows.Visibility.Visible;
-            pbProgress.IsIndeterminate = true;
-            txtStatus.Text = $"Đang tải tile vệ tinh & nắn phẳng 4 góc VN-2000 ({targetPixels} px)...";
+            pnlProgress.Visibility = System.Windows.Visibility.Visible;
+            pbProgress.IsIndeterminate = false;
+            pbProgress.Minimum = 0;
+            pbProgress.Maximum = 100;
+            pbProgress.Value = 0;
+            txtProgressPercent.Text = "0%";
+            txtStatus.Text = $"Đang chuẩn bị tải bản đồ ({targetPixels} px)...";
+
+            bool isProcessing = true;
+            void UpdateProgress(int pct, string msg)
+            {
+                int clamped = Math.Max(0, Math.Min(100, pct));
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!isProcessing) return;
+                    pbProgress.IsIndeterminate = false;
+                    pbProgress.Value = clamped;
+                    txtProgressPercent.Text = $"{clamped}%";
+                    if (!string.IsNullOrEmpty(msg))
+                    {
+                        txtStatus.Text = msg;
+                    }
+                }));
+            }
 
             try
             {
-                var result = await Task.Run(() => CaptureService.ProcessCaptureArea(minX, maxX, minY, maxY, crs, mapType, targetPixels, saveDir, doExportWorld));
+                var result = await Task.Run(() => CaptureService.ProcessCaptureArea(minX, maxX, minY, maxY, crs, mapType, targetPixels, saveDir, doExportWorld, onProgress: UpdateProgress));
+                isProcessing = false;
 
                 if (result == null || string.IsNullOrEmpty(result.ImagePath) || !File.Exists(result.ImagePath))
                 {
-                    txtStatus.Text = "Không thể tải hoặc ghép ảnh vệ tinh. Vui lòng kiểm tra lại kết nối mạng!";
+                    pbProgress.IsIndeterminate = false;
+                    pbProgress.Value = 0;
+                    txtProgressPercent.Text = "0%";
+                    txtStatus.Text = "Lỗi: Không thể tải hoặc ghép ảnh vệ tinh. Vui lòng kiểm tra lại kết nối mạng!";
                     System.Windows.MessageBox.Show("Không thể tải ảnh vệ tinh cho vùng đã chọn. Vui lòng thử lại!", "AVMap enjiCAD - Lỗi Mạng", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
 
                 if (doInsertCad && doc != null)
                 {
-                    txtStatus.Text = "Đang chèn ảnh vào enjiCAD ModelSpace (High Quality)...";
+                    pbProgress.IsIndeterminate = false;
+                    pbProgress.Value = 99;
+                    txtProgressPercent.Text = "99%";
+                    txtStatus.Text = "Đang chèn ảnh vào enjiCAD ModelSpace (High Quality)... 99%";
                     CaptureService.InsertCapturedImageToCad(doc, result.ImagePath, result.OriginX, result.OriginY, result.WidthMeters, result.HeightMeters);
                 }
 
-                txtStatus.Text = $"✔ Hoàn tất ({result.PixelWidth}×{result.PixelHeight} px)! Đã lưu: {Path.GetFileName(result.ImagePath)}";
+                pbProgress.IsIndeterminate = false;
+                pbProgress.Value = 100;
+                txtProgressPercent.Text = "100%";
+                txtStatus.Text = $"✔ Hoàn tất 100% ({result.PixelWidth}×{result.PixelHeight} px)! Đã lưu: {Path.GetFileName(result.ImagePath)}";
                 System.Windows.MessageBox.Show(
                     $"ĐÃ XUẤT ẢNH BÌNH ĐỒ SIÊU NÉT THÀNH CÔNG!\n\n" +
                     $"• Phạm vi thực tế: {result.PhysicalWidthMeters:F1}m × {result.PhysicalHeightMeters:F1}m\n" +
-                    $"• Độ phân giải: {result.PixelWidth} × {result.PixelHeight} px (Zoom {result.ZoomLevel}, Lanczos 4 góc)\n" +
+                    $"• Độ phân giải: {result.PixelWidth} × {result.PixelHeight} px (Zoom {result.ZoomLevel}, Nắn phẳng 4 góc VN-2000)\n" +
                     $"• Điểm đặt Tây Nam: X={result.OriginX:F2}, Y={result.OriginY:F2}\n" +
                     $"• File ảnh: {result.ImagePath}\n" +
                     (doExportWorld && !string.IsNullOrEmpty(result.WorldFilePath) ? $"• World file: {result.WorldFilePath}\n" : "") +
@@ -279,13 +310,17 @@ namespace AVMap.Enji
             }
             catch (Exception ex)
             {
+                isProcessing = false;
+                pbProgress.IsIndeterminate = false;
+                pbProgress.Value = 0;
+                txtProgressPercent.Text = "0%";
                 txtStatus.Text = $"Lỗi: {ex.Message}";
                 System.Windows.MessageBox.Show($"Đã xảy ra lỗi trong quá trình xử lý: {ex.Message}", "AVMap enjiCAD - Lỗi", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
+                isProcessing = false;
                 btnExecute.IsEnabled = true;
-                pbProgress.Visibility = System.Windows.Visibility.Collapsed;
             }
         }
 

@@ -8,6 +8,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace AVMap
@@ -466,7 +467,10 @@ namespace AVMap
             }
         }
 
-        public static async Task<string> StitchTilesToFileAsync(int minTileX, int maxTileX, int minTileY, int maxTileY, int zoom, string mapType)
+        public static async Task<string> StitchTilesToFileAsync(
+            int minTileX, int maxTileX, int minTileY, int maxTileY, int zoom, string mapType,
+            Action<int, int> onTileProgress = null,
+            Action onStitching = null)
         {
             int tileCountX = maxTileX - minTileX + 1;
             int tileCountY = maxTileY - minTileY + 1;
@@ -490,7 +494,9 @@ namespace AVMap
                     g.Clear(Color.Black);
                 }
 
-                var tasks = new Task<(int x, int y, Bitmap bmp)>[tileCountX * tileCountY];
+                int totalTiles = tileCountX * tileCountY;
+                int doneCount = 0;
+                var tasks = new Task<(int x, int y, Bitmap bmp)>[totalTiles];
                 int idx = 0;
 
                 for (int ty = minTileY; ty <= maxTileY; ty++)
@@ -501,13 +507,19 @@ namespace AVMap
                         int curY = ty;
                         tasks[idx++] = Task.Run(async () =>
                         {
-                            var bmp = await DownloadTileAsync(curX, curY, zoom, mapType);
+                            var bmp = await DownloadTileAsync(curX, curY, zoom, mapType).ConfigureAwait(false);
+                            if (onTileProgress != null)
+                            {
+                                int done = Interlocked.Increment(ref doneCount);
+                                onTileProgress.Invoke(done, totalTiles);
+                            }
                             return (curX, curY, bmp);
                         });
                     }
                 }
 
                 var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+                onStitching?.Invoke();
                 foreach (var item in results)
                 {
                     if (item.bmp != null)
@@ -648,7 +660,8 @@ namespace AVMap
             double seSrcX, double seSrcY,
             double swSrcX, double swSrcY,
             int outWidth,
-            int outHeight)
+            int outHeight,
+            Action<int> onWarpPercent = null)
         {
             if (string.IsNullOrEmpty(stitchedImagePath) || !File.Exists(stitchedImagePath)) return false;
             if (outWidth <= 0 || outHeight <= 0) return false;
@@ -709,6 +722,9 @@ namespace AVMap
                     {
                         int dstStride = Math.Abs(dstData.Stride);
                         byte[] dstBytes = new byte[dstStride * outHeight];
+                        int rowsDone = 0;
+                        int lastReportedPct = -1;
+                        object pctLock = new object();
 
                         Parallel.For(0, outHeight, y =>
                         {
@@ -771,6 +787,31 @@ namespace AVMap
                                 dstBytes[dstIdx + 1] = ClampToByte(sumG);
                                 dstBytes[dstIdx + 2] = ClampToByte(sumR);
                                 dstBytes[dstIdx + 3] = ClampToByte(sumA);
+                            }
+
+                            if (onWarpPercent != null)
+                            {
+                                int done = Interlocked.Increment(ref rowsDone);
+                                int pct = (done * 100) / outHeight;
+                                if (done == outHeight || pct - Volatile.Read(ref lastReportedPct) >= 3)
+                                {
+                                    bool shouldReport = false;
+                                    lock (pctLock)
+                                    {
+                                        if (done == outHeight || pct - lastReportedPct >= 3)
+                                        {
+                                            if (pct > lastReportedPct)
+                                            {
+                                                lastReportedPct = pct;
+                                                shouldReport = true;
+                                            }
+                                        }
+                                    }
+                                    if (shouldReport)
+                                    {
+                                        onWarpPercent.Invoke(Math.Min(100, Math.Max(0, pct)));
+                                    }
+                                }
                             }
                         });
 

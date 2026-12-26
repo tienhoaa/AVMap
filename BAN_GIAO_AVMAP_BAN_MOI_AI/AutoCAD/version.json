@@ -1,12 +1,12 @@
 {
-  "version": "2.1.2",
+  "version": "2.1.3",
   "releaseDate": "2026-12-26",
-  "title": "AVMap v2.1.2 - Vá nóng AVCAPTUREBOX: Loại bỏ hoàn toàn Magick.NET khi quét bình đồ 4K/8K",
+  "title": "AVMap v2.1.3 - Thanh tiến trình thực tế 0% → 100% & đếm số mảnh tile AVCAPTUREBOX",
   "changeLog": [
-    "Vá nóng Quét Vùng Bình Đồ (AVCAPTUREBOX): Loại bỏ hoàn toàn tham chiếu Magick.NET khỏi GoogleTileClient.WarpMercatorToFlatVN2000 và WriteWorldFile",
-    "Thay thế bằng thuật toán nắn phối cảnh 4 góc Projective Homography 3x3 thuần C# + nội suy sắc nét Catmull-Rom Bicubic đa luồng trên Bitmap.LockBits — AVMap_AutoCAD.dll chạy độc lập 100% chỉ với 1 file DLL sau AVUPDATE",
-    "Cô lập chuyển đổi JPEG 2000 (.jp2) trong OrthoImageService bằng [MethodImpl(NoInlining)] để chèn ảnh .tif/.jpg/.png không đòi nạp Magick.NET.Core.dll",
-    "Gia cố UpdateService: bật TLS 1.2 và tăng HTTP timeout kiểm tra cập nhật từ 4s lên 10s"
+    "Nâng cấp Quét Vùng Bình Đồ (AVCAPTUREBOX) cho cả AutoCAD & enjiCAD: thanh tiến trình báo % thực tế liên tục 0% → 100% theo từng giai đoạn (tải tile, ghép ảnh, nắn phẳng VN-2000, xuất file & chèn bản vẽ) kèm bộ đếm số mảnh tile đã tải",
+    "Bao gồm các cải tiến gần nhất: nắn phẳng 4 góc VN-2000 thuần C# Projective Homography 3x3 + Catmull-Rom Bicubic không cần Magick.NET (chạy độc lập 1 file DLL sau AVUPDATE)",
+    "Hỗ trợ Classic Menu Bar (lệnh AVMENU / AVMENUBAR) cho AutoCAD & enjiCAD khi tắt Ribbon",
+    "Sửa triệt để popup cảnh báo Erasing Image (AVMAP_BG_DEF) trên Civil 3D và gia cố UpdateService (TLS 1.2 + timeout 10s)"
   ],
   "files_AutoCAD": [
     {
